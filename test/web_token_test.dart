@@ -9,6 +9,14 @@ void main() {
     expect(WebToken.decode(saved, now)?.value, 't');
   });
 
+  test('gia hạn khi còn dưới 10 phút', () {
+    WebToken left(int minutes) =>
+        WebToken('t', now.add(Duration(minutes: minutes)));
+    expect(left(11).needsRenewal(now), isFalse);
+    expect(left(9).needsRenewal(now), isTrue);
+    expect(left(-1).needsRenewal(now), isTrue);
+  });
+
   test('hết hạn, hỏng hoặc chưa lưu thì phải đăng nhập', () {
     expect(WebToken.decode(WebToken('t', now).encode(), now), isNull);
     for (final bad in [null, '', '{', '[]', '{"token":1,"expiry":2}']) {

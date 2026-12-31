@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:js_interop';
 
 import 'package:google_identity_services_web/loader.dart' as gis;
 import 'package:google_identity_services_web/oauth2.dart';
+import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
 
 import '../config.dart';
@@ -11,17 +14,34 @@ import 'web_token.dart';
 GoogleAuth createGoogleAuth() => _WebAuth();
 
 /// Trình duyệt không được cấp refresh token, chỉ có token sống khoảng 1 giờ.
-/// Token nằm trong sessionStorage: còn khi tải lại trang, mất khi đóng tab.
+/// Token nằm trong localStorage tới khi đăng xuất. Sắp hết hạn thì xin token
+/// mới ngay trong cú bấm kế tiếp, vì chỉ lúc đó trình duyệt mới cho mở popup.
 class _WebAuth implements GoogleAuth {
+  _WebAuth() {
+    web.window.addEventListener(
+        'pointerup', ((web.Event _) => _renewIfNeeded()).toJS, true.toJS);
+    // Đăng xuất hay gia hạn ở tab khác thì tab này theo cùng.
+    web.window.addEventListener(
+        'storage',
+        ((web.StorageEvent event) {
+          if (event.key == _key || event.key == null) {
+            _token = WebToken.decode(event.newValue);
+          }
+        }).toJS);
+  }
+
   static const _key = 'super_note.session';
   WebToken? _token;
+  Future<void>? _renewing;
+  DateTime? _nextRenewal;
+  bool _ready = false;
 
   void _save(WebToken? token) {
     _token = token;
     try {
       token == null
-          ? web.window.sessionStorage.removeItem(_key)
-          : web.window.sessionStorage.setItem(_key, token.encode());
+          ? web.window.localStorage.removeItem(_key)
+          : web.window.localStorage.setItem(_key, token.encode());
     } catch (_) {
       // Trình duyệt chặn lưu trữ: phiên chỉ còn trong bộ nhớ.
     }
@@ -32,7 +52,7 @@ class _WebAuth implements GoogleAuth {
     // Nạp sẵn để popup mở ngay trong cú bấm, không bị trình duyệt chặn.
     unawaited(_load().then((_) {}, onError: (_) {}));
     try {
-      _token = WebToken.decode(web.window.sessionStorage.getItem(_key));
+      _token = WebToken.decode(web.window.localStorage.getItem(_key));
     } catch (_) {
       _token = null;
     }
@@ -40,44 +60,87 @@ class _WebAuth implements GoogleAuth {
   }
 
   Future<void>? _loading;
-  Future<void> _load() => _loading ??= gis.loadWebSdk().catchError((Object e) {
+  Future<void> _load() => _loading ??= gis.loadWebSdk().then((_) {
+        _ready = true;
+      }, onError: (Object e) {
         _loading = null;
         throw const SignInFailed('Không tải được trang đăng nhập Google.');
       });
 
+  /// [prompt] rỗng: chỉ hỏi khi chưa cấp quyền; `none`: không bao giờ hỏi.
+  Future<WebToken> _request(String prompt) {
+    final done = Completer<WebToken>();
+    oauth2
+        .initTokenClient(TokenClientConfig(
+          client_id: AppConfig.clientId,
+          scope: const [AppConfig.driveScope],
+          login_hint: AppConfig.ownerEmail,
+          prompt: prompt,
+          callback: (TokenResponse response) {
+            if (done.isCompleted) return;
+            final token = response.access_token;
+            if (token == null) {
+              done.completeError(
+                  const SignInFailed('Bạn chưa cấp quyền cho app.'));
+              return;
+            }
+            done.complete(WebToken(
+                token,
+                DateTime.now().add(
+                    Duration(seconds: (response.expires_in ?? 3600) - 60))));
+          },
+          error_callback: (GoogleIdentityServicesError? error) {
+            if (done.isCompleted) return;
+            done.completeError(const SignInFailed(
+                'Cửa sổ đăng nhập bị đóng hoặc bị trình duyệt chặn.'));
+          },
+        ))
+        .requestAccessToken();
+    return done.future;
+  }
+
+  void _renewIfNeeded() {
+    final token = _token, next = _nextRenewal, now = DateTime.now();
+    if (!_ready || _renewing != null || token == null) return;
+    if (!token.needsRenewal(now) || (next != null && now.isBefore(next))) {
+      return;
+    }
+    // Không gia hạn được thì để yên một lúc, đừng mở popup ở mọi cú bấm.
+    _nextRenewal = now.add(const Duration(minutes: 2));
+    _renewing = _renew(token)
+        .timeout(const Duration(seconds: 20))
+        .catchError((_) {})
+        .whenComplete(() => _renewing = null);
+  }
+
+  Future<void> _renew(WebToken old) async {
+    final token = await _request('none');
+    // Trình duyệt có nhiều tài khoản: chỉ nhận token của đúng tài khoản chủ.
+    final about = await http.get(
+        Uri.https('www.googleapis.com', '/drive/v3/about',
+            {'fields': 'user(emailAddress)'}),
+        headers: {'authorization': 'Bearer ${token.value}'});
+    if (about.statusCode != 200) return;
+    final email = (jsonDecode(about.body) as Map)['user']?['emailAddress'];
+    // Đã đăng xuất trong lúc chờ thì bỏ token này.
+    if (email is String && isOwner(email) && identical(_token, old)) {
+      _save(token);
+    }
+  }
+
   @override
   Future<void> signIn() async {
+    final before = _token;
+    await _renewing;
+    // Vừa gia hạn xong thì khỏi hỏi; token cũ có thể đã bị Google hủy.
+    if (!identical(_token, before) && (_token?.isValid() ?? false)) return;
     await _load();
-    final done = Completer<void>();
-    final client = oauth2.initTokenClient(TokenClientConfig(
-      client_id: AppConfig.clientId,
-      scope: const [AppConfig.driveScope],
-      login_hint: AppConfig.ownerEmail,
-      callback: (TokenResponse response) {
-        if (done.isCompleted) return;
-        final token = response.access_token;
-        if (token == null) {
-          done.completeError(const SignInFailed('Bạn chưa cấp quyền cho app.'));
-          return;
-        }
-        _save(WebToken(
-            token,
-            DateTime.now()
-                .add(Duration(seconds: (response.expires_in ?? 3600) - 60))));
-        done.complete();
-      },
-      error_callback: (GoogleIdentityServicesError? error) {
-        if (done.isCompleted) return;
-        done.completeError(const SignInFailed(
-            'Cửa sổ đăng nhập bị đóng hoặc bị trình duyệt chặn.'));
-      },
-    ));
-    client.requestAccessToken();
-    return done.future;
+    _save(await _request(''));
   }
 
   @override
   Future<String> accessToken() async {
+    if (!(_token?.isValid() ?? false)) await _renewing;
     final token = _token;
     if (token == null || !token.isValid()) throw const SignInRequired();
     return token.value;

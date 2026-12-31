@@ -1,12 +1,16 @@
 import 'dart:convert';
 
-/// Access token ngắn hạn của bản web, lưu được qua lần tải lại trang.
+/// Access token ngắn hạn của bản web, lưu được qua lần đóng mở trình duyệt.
 class WebToken {
   const WebToken(this.value, this.expiry);
   final String value;
   final DateTime expiry;
 
   bool isValid([DateTime? now]) => (now ?? DateTime.now()).isBefore(expiry);
+
+  /// Còn dưới 10 phút hoặc đã hết hạn.
+  bool needsRenewal([DateTime? now]) => !(now ?? DateTime.now())
+      .isBefore(expiry.subtract(const Duration(minutes: 10)));
 
   String encode() => jsonEncode(
       {'token': value, 'expiry': expiry.millisecondsSinceEpoch});
