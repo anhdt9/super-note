@@ -12,6 +12,12 @@ Future<List<UploadSource>> pickFiles() async =>
 Future<List<UploadSource>> pickMedia() async =>
     toSources(await ImagePicker().pickMultipleMedia());
 
+Future<List<UploadSource>> takePhoto() async =>
+    toSources([?await ImagePicker().pickImage(source: ImageSource.camera)]);
+
+Future<List<UploadSource>> takeVideo() async =>
+    toSources([?await ImagePicker().pickVideo(source: ImageSource.camera)]);
+
 Future<List<UploadSource>> toSources(List<XFile> files) async => [
       for (final file in files)
         UploadSource(

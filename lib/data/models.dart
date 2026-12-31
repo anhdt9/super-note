@@ -124,8 +124,20 @@ class Item {
   /// Mã băm nội dung, đổi khi file bị sửa; null nếu không biết.
   final String? hash;
 
-  /// Mã tin nhắn gốc nếu được nhập từ app khác.
+  /// Mã tin nhắn gốc nếu được nhập từ app khác. Kết thúc bằng @ nghĩa là tin
+  /// của người khác: dòng đầu của [text] là tên người gửi, in đậm.
   final String? importId;
+
+  static final _senderLine = RegExp(r'^\*\*(.+?)\*\*(?:\n|$)');
+  RegExpMatch? get _sent => importId?.endsWith('@') ?? false
+      ? _senderLine.firstMatch(text)
+      : null;
+
+  /// Người gửi; null nếu là của chính mình.
+  String? get sender => _sent?[1];
+
+  /// [text] không kèm dòng tên người gửi.
+  String get body => text.substring(_sent?.end ?? 0);
 }
 
 class ItemPage {

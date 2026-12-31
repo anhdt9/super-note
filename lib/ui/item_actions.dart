@@ -14,6 +14,7 @@ import '../platform/file_actions.dart';
 import 'dialogs.dart';
 import 'formatted_text.dart';
 import 'media_viewer.dart';
+import 'tg_widgets.dart';
 
 const quickTags = ['👍', '❤️', '🔥', '✅', '⭐', '❗'];
 
@@ -105,8 +106,12 @@ class ItemActions {
       media.sort((a, b) => a.createdAt.compareTo(b.createdAt));
       await Navigator.push(
           context,
-          MaterialPageRoute<void>(
-              builder: (_) => MediaViewer(
+          PageRouteBuilder<void>(
+              opaque: false,
+              transitionDuration: const Duration(milliseconds: 180),
+              transitionsBuilder: (_, animation, _, child) =>
+                  FadeTransition(opacity: animation, child: child),
+              pageBuilder: (_, _, _) => MediaViewer(
                   store: store,
                   items: media,
                   initial: media.indexWhere((i) => i.id == item.id),
@@ -240,71 +245,34 @@ class ItemActions {
     required VoidCallback onSelect,
     required VoidCallback onPinned,
   }) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    PopupMenuItem<String> entry(String value, IconData icon, String label) =>
-        PopupMenuItem(
-          value: value,
-          height: 40,
-          child: Row(children: [
-            Icon(icon, size: 20),
-            const SizedBox(width: 12),
-            Flexible(child: Text(label)),
-          ]),
-        );
-    final choice = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-          position & Size.zero, Offset.zero & overlay.size),
-      constraints: const BoxConstraints(minWidth: 240, maxWidth: 320),
-      items: [
-        PopupMenuItem(
-          enabled: false,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Builder(
-            builder: (context) => Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  for (final tag in quickTags)
-                    InkResponse(
-                      onTap: () => Navigator.pop(context, 'tag:$tag'),
-                      child: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: item.tags.contains(tag)
-                              ? Theme.of(context).colorScheme.primaryContainer
-                              : null,
-                        ),
-                        child:
-                            Text(tag,
-                                style: TextStyle(
-                                    fontSize: 20,
-                                    // Mục "disabled" của menu làm mờ chữ.
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurface)),
-                      ),
-                    ),
-                ]),
-          ),
-        ),
-        entry('reply', Icons.reply, 'Trả lời'),
-        entry('open', Icons.open_in_new, 'Mở'),
-        if (!item.kind.isText)
-          entry('save', Icons.download_outlined, saveLabel),
-        if (item.text.isNotEmpty) entry('copy', Icons.copy, 'Sao chép chữ'),
-        entry('pin', item.pinned ? Icons.push_pin : Icons.push_pin_outlined,
-            item.pinned ? 'Bỏ ghim' : 'Ghim'),
-        entry('forward', Icons.forward, 'Chuyển tiếp'),
-        if (channels().length > 1)
-          entry('move', Icons.drive_file_move_outline, 'Chuyển kênh'),
-        entry('edit', Icons.edit_outlined,
+    final choice = await showTgMenu(
+      context,
+      position,
+      reactions: quickTags,
+      active: item.tags,
+      [
+        const TgMenuEntry('reply', Icons.reply_outlined, 'Trả lời'),
+        TgMenuEntry('edit', Icons.edit_outlined,
             item.kind.isText ? 'Sửa' : 'Sửa chú thích'),
-        if (!item.kind.isText)
-          entry('rename', Icons.drive_file_rename_outline, 'Đổi tên'),
-        entry('select', Icons.check_circle_outline, 'Chọn'),
-        entry('delete', Icons.delete_outline, 'Xóa'),
+        TgMenuEntry(
+            'pin',
+            item.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+            item.pinned ? 'Bỏ ghim' : 'Ghim'),
+        if (item.text.isNotEmpty)
+          const TgMenuEntry('copy', Icons.copy_outlined, 'Sao chép chữ'),
+        const TgMenuEntry('open', Icons.open_in_new, 'Mở'),
+        if (!item.kind.isText) ...[
+          TgMenuEntry('save', Icons.download_outlined, saveLabel),
+          const TgMenuEntry(
+              'rename', Icons.drive_file_rename_outline, 'Đổi tên'),
+        ],
+        const TgMenuEntry(
+            'forward', Icons.shortcut_outlined, 'Chuyển tiếp'),
+        if (channels().length > 1)
+          const TgMenuEntry(
+              'move', Icons.drive_file_move_outline, 'Chuyển kênh'),
+        const TgMenuEntry('delete', Icons.delete_outline, 'Xóa'),
+        const TgMenuEntry('select', Icons.check_circle_outline, 'Chọn'),
       ],
     );
     if (choice == null || !context.mounted) return;
@@ -334,7 +302,7 @@ class ItemActions {
       case 'move':
         await move(context, [item], feed);
       case 'edit':
-        await _edit(context, item, feed);
+        await edit(context, item, feed);
       case 'rename':
         final name = await showTextDialog(context,
             title: 'Đổi tên', initial: item.name);
@@ -354,7 +322,7 @@ class ItemActions {
           () async => feed.replace(
               await store.editText(item, toggleTask(item.text, line))));
 
-  Future<void> _edit(BuildContext context, Item item, Feed feed) async {
+  Future<void> edit(BuildContext context, Item item, Feed feed) async {
     // Ghi chú dài: phải sửa trên toàn văn, không phải trên đoạn xem trước.
     var initial = '';
     final ok = await guard(context, () async => initial = await textOf(item));

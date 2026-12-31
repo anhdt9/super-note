@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,9 +9,14 @@ import '../platform/sources.dart';
 import '../platform/voice_recorder.dart';
 import '../prefs.dart';
 import 'item_bubble.dart';
+import 'tg_widgets.dart';
 
-final isMobile = defaultTargetPlatform == TargetPlatform.android ||
-    defaultTargetPlatform == TargetPlatform.iOS;
+const _emoji =
+    '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😍 🥰 😘 😋 😜 🤪 🤔 🤨 😐 😏 😒 🙄 😬 😌 😔 😴 '
+    '😷 🤒 🥵 🥶 🤯 😎 🤓 😕 😟 😮 😳 🥺 😢 😭 😱 😤 😡 🤬 💀 💩 🤡 👻 🤖 😺 👍 👎 👌 ✌️ 🤞 🤟 '
+    '🤙 👈 👉 👆 👇 ✋ 👋 👏 🙌 🙏 💪 🧠 👀 ❤️ 🧡 💛 💚 💙 💜 🖤 💔 💯 💥 🔥 ✨ ⭐ 🎉 🎁 🏆 🎯 '
+    '✅ ❌ ❗ ❓ ⚠️ 🚫 📌 📎 📝 📚 💡 🔑 🔒 📞 💻 📱 📷 🎬 🎵 📈 📉 📊 💰 💸 💳 🧾 🛒 🏠 '
+    '🏢 🏥 🏫 🚗 🚌 ✈️ 🚀 🌍 ☀️ 🌧️ ⚡ ❄️ 🌸 🌳 🐶 🐱 🐻 🐼 🐷 🐔 🍎 🍌 🍉 🍔 🍕 🍜 🍚 ☕ 🍺 🎂 ⚽ 🎮';
 
 class Composer extends StatefulWidget {
   const Composer({
@@ -45,7 +49,7 @@ class _ComposerState extends State<Composer> {
   late final _input =
       TextEditingController(text: Prefs.instance.draft(widget.channelId));
   late final FocusNode _focus = FocusNode(onKeyEvent: _onKey);
-  bool _sending = false;
+  bool _sending = false, _showEmoji = false;
   VoiceRecorder? _recorder;
   Timer? _ticker;
 
@@ -193,115 +197,278 @@ class _ComposerState extends State<Composer> {
     }
   }
 
+  void _insert(String text) {
+    final value = _input.value;
+    final range = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    _input.value = TextEditingValue(
+        text: value.text.replaceRange(range.start, range.end, text),
+        selection: TextSelection.collapsed(offset: range.start + text.length));
+  }
+
+  Widget _emojiGrid() => GridView.extent(
+        maxCrossAxisExtent: 46,
+        padding: const EdgeInsets.all(8),
+        children: [
+          for (final e in _emoji.split(' '))
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _insert(e),
+              child: Center(
+                  child: Text(e, style: const TextStyle(fontSize: 25))),
+            ),
+        ],
+      );
+
+  Future<void> _attachSheet() async {
+    final pick = await showModalBottomSheet<
+        Future<List<UploadSource>> Function()>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
+          child: Row(children: [
+            for (final (icon, color, label, action) in [
+              (Icons.image, const Color(0xFF3D9BE9), 'Thư viện', pickMedia),
+              (Icons.photo_camera, const Color(0xFFE2574C), 'Chụp ảnh',
+                  takePhoto),
+              (Icons.videocam, const Color(0xFF9B59D0), 'Quay video',
+                  takeVideo),
+              (Icons.insert_drive_file, const Color(0xFF46B963), 'Tệp',
+                  pickFiles),
+            ])
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => Navigator.pop(context, action),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      CircleAvatar(
+                          radius: 28,
+                          backgroundColor: color,
+                          foregroundColor: Colors.white,
+                          child: Icon(icon, size: 27)),
+                      const SizedBox(height: 8),
+                      Text(label, style: const TextStyle(fontSize: 13)),
+                    ]),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (pick != null && mounted) await widget.onAttach(pick);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final recorder = _recorder;
-    return Material(
-      color: scheme.surface,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (widget.replyTo != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+    final reply = widget.replyTo == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(14, 7, 4, 0),
             child: Row(children: [
               Icon(Icons.reply, color: scheme.primary),
-              const SizedBox(width: 8),
+              const SizedBox(width: 12),
               Expanded(child: QuoteStrip(item: widget.replyTo)),
               IconButton(
                   tooltip: 'Bỏ trả lời',
                   onPressed: widget.onCancelReply,
                   icon: const Icon(Icons.close)),
             ]),
+          );
+    final recording = recorder == null
+        ? null
+        : Row(children: [
+            const SizedBox(width: 16),
+            Icon(Icons.fiber_manual_record, color: scheme.error, size: 16),
+            const SizedBox(width: 8),
+            Expanded(child: Text(formatDuration(recorder.elapsed))),
+            TextButton(
+                onPressed: () => _stopRecording(send: false),
+                child: const Text('Hủy')),
+          ]);
+    if (!isMobile) {
+      return Material(
+        color: scheme.surface,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ?reply,
+          if (recording != null)
+            SizedBox(
+                height: 50,
+                child: Row(
+                    children: [Expanded(child: recording), _action(scheme)]))
+          else
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              _icon(Icons.attach_file, 'Đính kèm tệp',
+                  () => widget.onAttach(pickFiles),
+                  turns: .6),
+              Expanded(child: _field()),
+              MenuAnchor(
+                alignmentOffset: const Offset(-300, 6),
+                style: MenuStyle(
+                    backgroundColor: WidgetStatePropertyAll(scheme.surface),
+                    padding: const WidgetStatePropertyAll(EdgeInsets.zero)),
+                menuChildren: [
+                  SizedBox(width: 344, height: 320, child: _emojiGrid())
+                ],
+                builder: (context, menu, _) => _icon(
+                    Icons.sentiment_satisfied_alt,
+                    'Biểu tượng cảm xúc',
+                    () => menu.isOpen ? menu.close() : menu.open()),
+              ),
+              _action(scheme),
+            ]),
+        ]),
+      );
+    }
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(
+            child: Pill(
+              radius: 25,
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    ?reply,
+                    recording ??
+                        Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              _icon(
+                                  _showEmoji
+                                      ? Icons.keyboard_outlined
+                                      : Icons.sentiment_satisfied_alt,
+                                  'Biểu tượng cảm xúc', () {
+                                setState(() => _showEmoji = !_showEmoji);
+                                _showEmoji
+                                    ? _focus.unfocus()
+                                    : _focus.requestFocus();
+                              }),
+                              Expanded(child: _field()),
+                              _icon(Icons.attach_file, 'Đính kèm',
+                                  _attachSheet,
+                                  turns: .6),
+                            ]),
+                  ]),
+            ),
           ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-          child: recorder != null
-              ? Row(children: [
-                  const SizedBox(width: 12),
-                  Icon(Icons.fiber_manual_record, color: scheme.error),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: Text(
-                          'Đang ghi âm ${formatDuration(recorder.elapsed)}')),
-                  TextButton(
-                      onPressed: () => _stopRecording(send: false),
-                      child: const Text('Hủy')),
-                  IconButton(
-                      tooltip: 'Gửi ghi âm',
-                      color: scheme.primary,
-                      onPressed: () => _stopRecording(send: true),
-                      icon: const Icon(Icons.send)),
-                ])
-              : _inputRow(scheme),
-        ),
-      ]),
-    );
+          const SizedBox(width: 6),
+          _action(scheme),
+        ]),
+      ),
+      if (_showEmoji)
+        Material(
+            color: scheme.surface,
+            child: SizedBox(height: 260, child: _emojiGrid())),
+    ]);
   }
 
-  Widget _inputRow(ColorScheme scheme) =>
-      Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        if (isMobile)
-          IconButton(
-            tooltip: 'Ảnh và video',
-            onPressed: () => widget.onAttach(pickMedia),
-            icon: const Icon(Icons.photo_library_outlined),
-          ),
-        IconButton(
-          tooltip: 'Đính kèm tệp',
-          onPressed: () => widget.onAttach(pickFiles),
-          icon: const Icon(Icons.attach_file),
-        ),
-        Expanded(
-          child: TextField(
-            controller: _input,
-            focusNode: _focus,
-            readOnly: _sending,
-            minLines: 1,
-            maxLines: 8,
-            decoration: const InputDecoration(
-                hintText: 'Viết ghi chú…', border: InputBorder.none),
-            contextMenuBuilder: (context, state) {
-              ContextMenuButtonItem format(String label, String mark) =>
-                  ContextMenuButtonItem(
-                      label: label,
-                      onPressed: () {
-                        ContextMenuController.removeAny();
-                        _wrap(mark);
-                      });
-              return AdaptiveTextSelectionToolbar.buttonItems(
-                anchors: state.contextMenuAnchors,
-                buttonItems: [
-                  ...state.contextMenuButtonItems,
-                  if (!state.textEditingValue.selection.isCollapsed) ...[
-                    format('Đậm', '**'),
-                    format('Nghiêng', '__'),
-                    format('Gạch ngang', '~~'),
-                    format('Mã', '`'),
-                    format('Ẩn', '||'),
-                  ],
-                ],
-              );
-            },
-          ),
-        ),
-        ValueListenableBuilder(
-          valueListenable: _input,
-          builder: (context, value, _) => _sending
-              ? const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: SizedBox.square(
-                      dimension: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2)))
-              : value.text.trim().isEmpty
-                  ? IconButton(
-                      tooltip: 'Ghi âm',
-                      onPressed: _startRecording,
-                      icon: const Icon(Icons.mic_none))
-                  : IconButton(
-                      tooltip: 'Gửi',
-                      color: scheme.primary,
-                      onPressed: _send,
-                      icon: const Icon(Icons.send)),
-        ),
-      ]);
+  Widget _icon(IconData icon, String tooltip, VoidCallback onPressed,
+          {double turns = 0}) =>
+      SizedBox(
+        height: 48,
+        child: IconButton(
+            tooltip: tooltip,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            onPressed: onPressed,
+            icon: Transform.rotate(angle: turns, child: Icon(icon))),
+      );
+
+  /// Nút cuối: gửi khi có chữ, ghi âm khi trống.
+  Widget _action(ColorScheme scheme) => ValueListenableBuilder(
+        valueListenable: _input,
+        builder: (context, value, _) {
+          final recording = _recorder != null;
+          final send = recording || value.text.trim().isNotEmpty;
+          final tooltip = recording
+              ? 'Gửi ghi âm'
+              : send
+                  ? 'Gửi'
+                  : 'Ghi âm';
+          final icon = _sending
+              ? const SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 150),
+                  transitionBuilder: (child, animation) =>
+                      ScaleTransition(scale: animation, child: child),
+                  child: Icon(send ? Icons.send : Icons.mic_none,
+                      key: ValueKey(send)));
+          final onPressed = _sending
+              ? null
+              : recording
+                  ? () => _stopRecording(send: true)
+                  : send
+                      ? _send
+                      : _startRecording;
+          return SizedBox(
+            height: isMobile ? 50 : 48,
+            width: isMobile ? 50 : null,
+            child: isMobile
+                ? IconButton.filled(
+                    tooltip: tooltip,
+                    style: IconButton.styleFrom(
+                        backgroundColor: scheme.primary,
+                        disabledBackgroundColor: scheme.surface),
+                    onPressed: onPressed,
+                    icon: icon)
+                : IconButton(
+                    tooltip: tooltip,
+                    color: send ? scheme.primary : scheme.onSurfaceVariant,
+                    onPressed: onPressed,
+                    icon: icon),
+          );
+        },
+      );
+
+  Widget _field() => TextField(
+        controller: _input,
+        focusNode: _focus,
+        readOnly: _sending,
+        minLines: 1,
+        maxLines: 8,
+        onTap: () {
+          if (_showEmoji) setState(() => _showEmoji = false);
+        },
+        style: TextStyle(fontSize: isMobile ? 17 : 14.5),
+        decoration: InputDecoration(
+            hintText: isMobile ? 'Tin nhắn' : 'Viết tin nhắn…',
+            hintStyle: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(vertical: 14),
+            border: InputBorder.none),
+        contextMenuBuilder: (context, state) {
+          ContextMenuButtonItem format(String label, String mark) =>
+              ContextMenuButtonItem(
+                  label: label,
+                  onPressed: () {
+                    ContextMenuController.removeAny();
+                    _wrap(mark);
+                  });
+          return AdaptiveTextSelectionToolbar.buttonItems(
+            anchors: state.contextMenuAnchors,
+            buttonItems: [
+              ...state.contextMenuButtonItems,
+              if (!state.textEditingValue.selection.isCollapsed) ...[
+                format('Đậm', '**'),
+                format('Nghiêng', '__'),
+                format('Gạch ngang', '~~'),
+                format('Mã', '`'),
+                format('Ẩn', '||'),
+              ],
+            ],
+          );
+        },
+      );
 }

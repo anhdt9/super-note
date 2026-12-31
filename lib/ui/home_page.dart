@@ -11,12 +11,16 @@ import '../data/telegram_import.dart';
 import '../data/uploads.dart';
 import '../platform/share_in.dart';
 import '../prefs.dart';
+import 'channel_info.dart';
 import 'chat_view.dart';
 import 'dialogs.dart';
+import 'formatted_text.dart';
 import 'item_actions.dart';
 import 'item_bubble.dart';
 import 'lock_gate.dart';
 import 'settings_page.dart';
+import 'telegram_theme.dart';
+import 'tg_widgets.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -46,6 +50,15 @@ class _HomePageState extends State<HomePage> {
 
   /// Kênh đang xem danh sách chủ đề; null là danh sách kênh.
   String? _groupId;
+
+  /// Thẻ dưới cùng trên điện thoại: 0 kênh, 1 kho, 2 cài đặt.
+  int _tab = 0;
+
+  /// Kênh đang chọn bằng cách nhấn giữ trên điện thoại.
+  final _picked = <String>{};
+  double _sideWidth = 320;
+  final _root = GlobalKey<ScaffoldState>();
+  final _searchFocus = FocusNode();
 
   /// Mục mới nhất của mỗi kênh, để xem trước và sắp xếp.
   final _latest = <String, Item?>{};
@@ -88,6 +101,7 @@ class _HomePageState extends State<HomePage> {
     _debounce?.cancel();
     _results?.dispose();
     _search.dispose();
+    _searchFocus.dispose();
     _uploaded.close();
     _uploads.dispose();
     super.dispose();
@@ -290,50 +304,35 @@ class _HomePageState extends State<HomePage> {
       });
 
   Future<void> _channelMenu(Channel channel, Offset position) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final choice = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-          position & Size.zero, Offset.zero & overlay.size),
-      items: [
-        for (final (value, icon, label) in [
-          (
-            'pin',
-            channel.pinned ? Icons.push_pin : Icons.push_pin_outlined,
-            channel.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'
-          ),
-          if (channel.parentId == null) ...[
-            ('folders', Icons.folder_outlined, 'Thư mục…'),
-            if (_topicsOf(channel).isEmpty)
-              (
-                'topics',
-                Icons.forum_outlined,
-                channel.topics ? 'Tắt chủ đề' : 'Chia thành chủ đề'
-              ),
-          ],
-          (
-            'archive',
-            channel.archived
-                ? Icons.unarchive_outlined
-                : Icons.archive_outlined,
-            channel.archived ? 'Bỏ lưu trữ' : 'Lưu trữ'
-          ),
-          ('edit', Icons.edit_outlined, 'Sửa tên, biểu tượng'),
-          ('delete', Icons.delete_outline, channel.parentId == null ? 'Xóa kênh' : 'Xóa chủ đề'),
-        ])
-          PopupMenuItem(
-            value: value,
-            child: Row(children: [
-              Icon(icon, size: 20),
-              const SizedBox(width: 12),
-              Flexible(child: Text(label)),
-            ]),
-          ),
+    final isTopic = channel.parentId != null;
+    final choice = await showTgMenu(context, position, [
+      if (channel.id == _groupId)
+        const TgMenuEntry('new', Icons.add_comment_outlined, 'Chủ đề mới'),
+      TgMenuEntry(
+          'pin',
+          channel.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+          channel.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'),
+      TgMenuEntry(
+          'archive',
+          channel.archived
+              ? Icons.unarchive_outlined
+              : Icons.archive_outlined,
+          channel.archived ? 'Bỏ lưu trữ' : 'Lưu trữ'),
+      if (!isTopic) ...[
+        const TgMenuEntry('folders', Icons.folder_outlined, 'Thư mục…'),
+        if (_topicsOf(channel).isEmpty)
+          TgMenuEntry('topics', Icons.forum_outlined,
+              channel.topics ? 'Tắt chủ đề' : 'Chia thành chủ đề'),
       ],
-    );
+      const TgMenuEntry('edit', Icons.edit_outlined, 'Sửa tên, biểu tượng'),
+      TgMenuEntry(
+          'delete', Icons.delete_outline, isTopic ? 'Xóa chủ đề' : 'Xóa kênh',
+          danger: true),
+    ]);
     if (choice == null || !mounted) return;
     switch (choice) {
+      case 'new':
+        await _create();
       case 'pin':
         await _update(channel.copyWith(pinned: !channel.pinned));
       case 'archive':
@@ -386,17 +385,21 @@ class _HomePageState extends State<HomePage> {
     await widget.onSignOut();
   }
 
+  Channel? _byId(String? id) =>
+      _channels?.where((c) => c.id == id).firstOrNull;
+  Channel? get _group => _byId(_groupId);
+
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 800;
-    final selected =
-        _channels?.where((c) => c.id == _selectedId).firstOrNull;
+    final selected = _byId(_selectedId);
     final chat = selected == null
         ? null
         : ChatView(
             // Đổi key để mở lại đúng chỗ khi bấm một kết quả tìm kiếm khác.
             key: ValueKey('${selected.id}/${_jumpTo?.id}'),
             channel: selected,
+            parent: _byId(selected.parentId),
             store: widget.store,
             uploads: _uploads,
             uploaded: _uploaded.stream,
@@ -404,108 +407,558 @@ class _HomePageState extends State<HomePage> {
             jumpTo: _jumpTo,
             onActivity: _onActivity,
             onBack: wide ? null : () => _open(null),
+            onEdit: () => _edit(selected),
             onChannelMenu: (position) => _channelMenu(selected, position),
           );
-    if (!wide) {
-      return PopScope(
-        canPop: chat == null && !_showArchived && _groupId == null,
-        onPopInvokedWithResult: (didPop, _) {
-          if (didPop) return;
-          chat != null ? _open(null) : _back();
-        },
-        child: chat ?? _sidebar(context),
-      );
-    }
-    return Scaffold(
-      body: Row(children: [
-        SizedBox(width: 320, child: _sidebar(context)),
-        const VerticalDivider(width: 1),
-        Expanded(
-            child: chat ??
-                const Center(child: Text('Chọn một kênh để bắt đầu'))),
-      ]),
+    final home = switch (_tab) {
+      1 when isMobile => _vault(),
+      2 when isMobile => _settings(),
+      _ => _sidebar(),
+    };
+    final list = !isMobile
+        ? home
+        : Stack(children: [
+            home,
+            if (_picked.isEmpty)
+              Align(alignment: Alignment.bottomCenter, child: _navigation()),
+          ]);
+    final body = wide
+        ? Row(children: [
+            SizedBox(width: _sideWidth, child: list),
+            // Kéo vạch này để đổi bề rộng danh sách.
+            MouseRegion(
+              cursor: SystemMouseCursors.resizeColumn,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: (d) => setState(() => _sideWidth =
+                    (_sideWidth + d.delta.dx).clamp(260, 480).toDouble()),
+                child: const SizedBox(
+                    width: 3, height: double.infinity, child: VerticalDivider()),
+              ),
+            ),
+            Expanded(
+                child: chat ??
+                    const Wallpaper(
+                        child: Center(
+                            child: ServicePill('Chọn một kênh để bắt đầu')))),
+          ])
+        : chat ?? list;
+    return PopScope(
+      canPop: (wide || chat == null) &&
+          !_showArchived &&
+          _groupId == null &&
+          _tab == 0 &&
+          _picked.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        !wide && chat != null ? _open(null) : _back();
+      },
+      child: Scaffold(
+        key: _root,
+        drawer: isMobile ? null : _drawer(),
+        drawerEnableOpenDragGesture: false,
+        body: body,
+      ),
     );
   }
 
   void _back() => setState(() {
-        if (_showArchived) {
+        if (_picked.isNotEmpty) {
+          _picked.clear();
+        } else if (_tab != 0) {
+          _tab = 0;
+        } else if (_showArchived) {
           _showArchived = false;
         } else {
           _groupId = null;
         }
       });
 
-  Channel? get _group =>
-      _channels?.where((c) => c.id == _groupId).firstOrNull;
+  Widget _settings() => SettingsPage(
+      store: widget.store,
+      account: widget.account,
+      onExpired: widget.onExpired,
+      onSignOut: _signOut);
 
-  Widget _sidebar(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          leading: _showArchived || _groupId != null
-              ? BackButton(onPressed: _back)
-              : null,
-          title: Text(_showArchived
-              ? 'Đã lưu trữ'
-              : _group == null
-                  ? 'Super Note'
-                  : '${_group!.emoji}  ${_group!.name}'),
-          actions: [
-            if (Prefs.instance.hasPin)
-              IconButton(
-                  tooltip: 'Khóa app',
-                  onPressed: LockGate.lock,
-                  icon: const Icon(Icons.lock_open_outlined)),
+  Future<void> _openSettings() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(width: 420, height: 660, child: _settings()),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {});
+    // Có thể vừa nhập thêm kênh.
+    if (TelegramImport.current != null) _load();
+  }
+
+  Widget _vault({VoidCallback? onLeave}) => ChannelInfo(
+      store: widget.store,
+      actions: _actions,
+      onShowInChat: (item) {
+        onLeave?.call();
+        _tab = 0;
+        _open(item.channelId, item);
+      });
+
+  Widget _navigation() {
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Pill(
+          radius: 32,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              for (final (i, (icon, active, label)) in const [
+                (Icons.forum_outlined, Icons.forum, 'Kênh'),
+                (Icons.perm_media_outlined, Icons.perm_media, 'Kho'),
+                (Icons.settings_outlined, Icons.settings, 'Cài đặt'),
+              ].indexed)
+                InkWell(
+                  borderRadius: BorderRadius.circular(28),
+                  onTap: () {
+                    // Có thể vừa nhập hoặc đổi thiết lập ở thẻ khác.
+                    if (_tab == 0 && i == 0) _groupId = null;
+                    setState(() => _tab = i);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 92,
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(28),
+                        color: i == _tab
+                            ? scheme.primary.withValues(alpha: .15)
+                            : null),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(i == _tab ? active : icon,
+                          color: i == _tab ? scheme.primary : null),
+                      Text(label,
+                          textScaler: TextScaler.noScaling,
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: i == _tab ? scheme.primary : null)),
+                    ]),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _drawer() {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    Widget item(IconData icon, String label, VoidCallback onTap) => ListTile(
+          leading: Icon(icon),
+          title: Text(label,
+              style: const TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w600)),
+          onTap: () {
+            _root.currentState?.closeDrawer();
+            onTap();
+          },
+        );
+    return Drawer(
+      width: 280,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 22, 20, 12),
+          child: GradientCircle(
+              colors: [Color(0xFF72D5FD), Color(0xFF2A9EF1)],
+              size: 48,
+              child: Icon(Icons.person)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Text(widget.account,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(height: 14),
+        const Divider(),
+        item(Icons.campaign_outlined, 'Kênh mới', () {
+          setState(() => _groupId = null);
+          _create();
+        }),
+        item(Icons.perm_media_outlined, 'Kho chung', () {
+          Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                  builder: (context) =>
+                      _vault(onLeave: () => Navigator.pop(context))));
+        }),
+        item(
+            Icons.archive_outlined,
+            'Đã lưu trữ',
+            () => setState(() {
+                  _groupId = null;
+                  _showArchived = true;
+                })),
+        item(Icons.settings_outlined, 'Cài đặt', _openSettings),
+        if (Prefs.instance.hasPin)
+          item(Icons.lock_outline, 'Khóa app', LockGate.lock),
+        SwitchListTile(
+          secondary: const Icon(Icons.dark_mode_outlined),
+          title: const Text('Chế độ tối',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          value: dark,
+          onChanged: (on) => Prefs.instance.themeMode =
+              on ? ThemeMode.dark : ThemeMode.light,
+        ),
+        const Spacer(),
+        Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text('Super Note\nDữ liệu lưu trên Google Drive của bạn',
+              style:
+                  TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+        ),
+      ]),
+    );
+  }
+
+  Widget _menuButton() => IconButton(
+      tooltip: 'Menu',
+      onPressed: () => _root.currentState?.openDrawer(),
+      icon: const Icon(Icons.menu));
+
+  Widget _searchField() {
+    final scheme = Theme.of(context).colorScheme;
+    return TextField(
+      controller: _search,
+      focusNode: _searchFocus,
+      onChanged: _onSearch,
+      style: TextStyle(fontSize: isMobile ? 16 : 14),
+      decoration: InputDecoration(
+        hintText: 'Tìm kiếm',
+        hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+        prefixIcon: isMobile
+            ? Icon(Icons.search, color: scheme.onSurfaceVariant)
+            : null,
+        suffixIcon: _results == null
+            ? null
+            : IconButton(
+                tooltip: 'Xóa tìm kiếm',
+                onPressed: _clearSearch,
+                icon: const Icon(Icons.close, size: 18)),
+        filled: true,
+        fillColor: scheme.surfaceContainerHighest,
+        isDense: true,
+        contentPadding: EdgeInsets.symmetric(
+            horizontal: 16, vertical: isMobile ? 13 : 10),
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(24),
+            borderSide: BorderSide.none),
+      ),
+    );
+  }
+
+  Widget _title(String text, [String? subtitle]) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: isMobile ? 18 : 14.5,
+                    fontWeight: FontWeight.w600)),
+            if (subtitle != null)
+              Text(subtitle,
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ]);
+
+  Widget _header() {
+    final group = _group;
+    Widget bar(List<Widget> children) => SizedBox(
+        height: isMobile ? 60 : 54,
+        child: Row(children: children));
+    if (_picked.isNotEmpty) {
+      final chosen = [
+        for (final c in _channels!) if (_picked.contains(c.id)) c
+      ];
+      Future<void> all(Future<void> Function(Channel) run) async {
+        setState(_picked.clear);
+        for (final c in chosen) {
+          if (mounted) await run(c);
+        }
+      }
+
+      final pin = chosen.any((c) => !c.pinned);
+      final archive = chosen.any((c) => !c.archived);
+      return bar([
+        IconButton(
+            tooltip: 'Bỏ chọn',
+            onPressed: () => setState(_picked.clear),
+            icon: const Icon(Icons.close)),
+        Expanded(child: _title('${_picked.length}')),
+        IconButton(
+            tooltip: pin ? 'Ghim' : 'Bỏ ghim',
+            onPressed: () => all((c) => _update(c.copyWith(pinned: pin))),
+            icon: Icon(pin ? Icons.push_pin_outlined : Icons.push_pin)),
+        IconButton(
+            tooltip: archive ? 'Lưu trữ' : 'Bỏ lưu trữ',
+            onPressed: () => all((c) => _update(c.copyWith(archived: archive))),
+            icon: Icon(archive
+                ? Icons.archive_outlined
+                : Icons.unarchive_outlined)),
+        IconButton(
+            tooltip: 'Xóa',
+            onPressed: () => all(_delete),
+            icon: const Icon(Icons.delete_outline)),
+        if (chosen.length == 1)
+          Builder(
+            builder: (context) => IconButton(
+                tooltip: 'Thêm',
+                onPressed: () {
+                  final box = context.findRenderObject()! as RenderBox;
+                  final at =
+                      box.localToGlobal(box.size.bottomRight(Offset.zero));
+                  setState(_picked.clear);
+                  _channelMenu(chosen.single, at);
+                },
+                icon: const Icon(Icons.more_vert)),
+          ),
+      ]);
+    }
+    if (_showArchived) {
+      return bar([BackButton(onPressed: _back), _title('Đã lưu trữ')]);
+    }
+    if (group != null) {
+      return bar([
+        BackButton(onPressed: _back),
+        if (isMobile) ...[
+          ChannelAvatar(group, size: 40, square: true),
+          const SizedBox(width: 12),
+        ],
+        Expanded(
+            child: _title(group.name, '${_topicsOf(group).length} chủ đề')),
+        if (isMobile)
+          IconButton(
+              tooltip: 'Tìm kiếm',
+              onPressed: () {
+                setState(() => _groupId = null);
+                _searchFocus.requestFocus();
+              },
+              icon: const Icon(Icons.search)),
+        Builder(
+          builder: (context) => IconButton(
+              tooltip: 'Tùy chọn nhóm',
+              onPressed: () {
+                final box = context.findRenderObject()! as RenderBox;
+                _channelMenu(
+                    group, box.localToGlobal(box.size.bottomRight(Offset.zero)));
+              },
+              icon: const Icon(Icons.more_vert)),
+        ),
+      ]);
+    }
+    if (!isMobile) {
+      return bar([
+        if (_folders.isEmpty) _menuButton() else const SizedBox(width: 10),
+        Expanded(child: _searchField()),
+        IconButton(
+            tooltip: 'Kênh mới',
+            onPressed: _create,
+            icon: const Icon(Icons.edit_square, size: 20)),
+      ]);
+    }
+    return Column(children: [
+      SizedBox(
+        height: 52,
+        child: Row(children: [
+          const SizedBox(width: 18),
+          const Expanded(
+              child: Text('Super Note',
+                  style:
+                      TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
+          if (Prefs.instance.hasPin)
             IconButton(
-              tooltip: 'Cài đặt',
-              onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                      builder: (_) => SettingsPage(
-                          store: widget.store,
-                          account: widget.account,
-                          onExpired: widget.onExpired,
-                          onSignOut: _signOut))).then((_) {
-                if (!mounted) return;
-                setState(() {});
-                // Có thể vừa nhập thêm kênh.
-                if (TelegramImport.current != null) _load();
-              }),
-              icon: const Icon(Icons.settings_outlined),
+                tooltip: 'Khóa app',
+                onPressed: LockGate.lock,
+                icon: const Icon(Icons.lock_open_outlined)),
+        ]),
+      ),
+      Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          child: _searchField()),
+    ]);
+  }
+
+  Widget _sidebar() {
+    final scheme = Theme.of(context).colorScheme;
+    final content = _results != null ? _resultList(_results!) : _channelList();
+    final strip = _channels == null
+        ? null
+        : _group != null
+            ? _avatarStrip()
+            : !isMobile && _folders.isNotEmpty
+                ? _folderStrip()
+                : null;
+    return Scaffold(
+      floatingActionButton: !isMobile ||
+              _results != null ||
+              _channels == null ||
+              _picked.isNotEmpty
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(bottom: 70),
+              child: FloatingActionButton(
+                  heroTag: null,
+                  tooltip: _groupId == null ? 'Kênh mới' : 'Chủ đề mới',
+                  onPressed: _create,
+                  child: Icon(_groupId == null
+                      ? Icons.edit
+                      : Icons.add_comment)),
             ),
-          ],
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(60),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: TextField(
-                controller: _search,
-                onChanged: _onSearch,
-                decoration: InputDecoration(
-                  hintText: 'Tìm trong mọi kênh',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: _results == null
-                      ? null
-                      : IconButton(
-                          tooltip: 'Xóa tìm kiếm',
-                          onPressed: _clearSearch,
-                          icon: const Icon(Icons.close)),
-                  filled: true,
-                  isDense: true,
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: BorderSide.none),
+      body: IconTheme.merge(
+        data: IconThemeData(color: scheme.onSurfaceVariant),
+        child: SafeArea(
+          bottom: false,
+          child: isMobile
+              ? Column(children: [
+                  _header(),
+                  Expanded(
+                      child: Row(children: [
+                    ?strip,
+                    Expanded(child: content),
+                  ])),
+                ])
+              : Row(children: [
+                  ?strip,
+                  Expanded(
+                      child: Column(children: [
+                    _header(),
+                    Expanded(child: content),
+                  ])),
+                ]),
+        ),
+      ),
+    );
+  }
+
+  /// Khi mở một nhóm chủ đề, các kênh khác thu lại thành dải ảnh đại diện.
+  Widget _avatarStrip() {
+    final scheme = Theme.of(context).colorScheme;
+    final roots = _sorted(_channels!
+        .where((c) => c.parentId == null && (!c.archived || c.id == _groupId)));
+    final size = isMobile ? 54.0 : 42.0;
+    final current = _byId(_selectedId);
+    return Container(
+      width: size + 20,
+      color: scheme.surfaceContainerHighest,
+      child: ListView(children: [
+        if (!isMobile) SizedBox(height: 54, child: _menuButton()),
+        for (final c in roots)
+          Tooltip(
+            message: c.name,
+            child: InkWell(
+              onTap: () => _isGroup(c)
+                  ? setState(() => _groupId = c.id)
+                  : _open(c.id),
+              onSecondaryTapUp: (d) => _channelMenu(c, d.globalPosition),
+              child: ColoredBox(
+                color: !isMobile && current?.id == c.id && c.id != _groupId
+                    ? TgColors.of(context).selected
+                    : Colors.transparent,
+                child: SizedBox(
+                  height: size + 14,
+                  child: Row(children: [
+                    // Vạch đánh dấu nhóm đang mở.
+                    Container(
+                        width: 4,
+                        height: size - 8,
+                        decoration: BoxDecoration(
+                            color: c.id == _groupId ? scheme.primary : null,
+                            borderRadius: const BorderRadius.horizontal(
+                                right: Radius.circular(4)))),
+                    const SizedBox(width: 6),
+                    ChannelAvatar(c, size: size, square: _isGroup(c)),
+                  ]),
                 ),
               ),
             ),
           ),
-        ),
-        floatingActionButton: _results != null || _channels == null
-            ? null
-            : FloatingActionButton(
-                tooltip: _groupId == null ? 'Kênh mới' : 'Chủ đề mới',
-                onPressed: _create,
-                child: const Icon(Icons.edit_outlined)),
-        body: _results != null ? _resultList(_results!) : _channelList(),
-      );
+      ]),
+    );
+  }
+
+  Widget _folderStrip() {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: 74,
+      color: scheme.surfaceContainerHighest,
+      child: ListView(children: [
+        SizedBox(height: 54, child: _menuButton()),
+        for (final folder in [null, ..._folders.toList()..sort()])
+          InkWell(
+            onTap: () => setState(() => _folder = folder),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+              color: folder == _folder
+                  ? scheme.primary.withValues(alpha: .12)
+                  : null,
+              child: Column(children: [
+                Icon(folder == null ? Icons.forum : Icons.folder,
+                    size: 28,
+                    color: folder == _folder
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant),
+                const SizedBox(height: 2),
+                Text(folder ?? 'Tất cả',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: folder == _folder
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant)),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _folderTabs() {
+    final scheme = Theme.of(context).colorScheme;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      child: Row(children: [
+        for (final folder in [null, ..._folders.toList()..sort()])
+          InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => setState(() => _folder = folder),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  color: folder == _folder
+                      ? scheme.primary.withValues(alpha: .15)
+                      : null),
+              child: Text(folder ?? 'Tất cả',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: folder == _folder
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant)),
+            ),
+          ),
+      ]),
+    );
+  }
 
   Widget _channelList() {
     final all = _channels;
@@ -518,7 +971,8 @@ class _HomePageState extends State<HomePage> {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text('Chưa có kênh nào.\nBấm nút bút chì để tạo kênh đầu tiên.',
+          child: Text(
+              'Chưa có kênh nào.\nBấm nút bút chì để tạo kênh đầu tiên.',
               textAlign: TextAlign.center),
         ),
       );
@@ -530,37 +984,31 @@ class _HomePageState extends State<HomePage> {
         c.archived == _showArchived &&
         (_showArchived ||
             group != null ||
-            _folder == null || c.folders.contains(_folder))));
+            _folder == null ||
+            c.folders.contains(_folder))));
     return Column(children: [
-      if (_folders.isNotEmpty && !_showArchived && group == null)
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-          child: Row(spacing: 6, children: [
-            for (final folder in [null, ..._folders.toList()..sort()])
-              ChoiceChip(
-                label: Text(folder ?? 'Tất cả'),
-                showCheckmark: false,
-                selected: folder == _folder,
-                onSelected: (_) => setState(() => _folder = folder),
-              ),
-          ]),
-        ),
+      if (isMobile && _folders.isNotEmpty && !_showArchived && group == null)
+        _folderTabs(),
       Expanded(
         child: RefreshIndicator(
           onRefresh: _load,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: 88),
+            padding: EdgeInsets.only(bottom: isMobile ? 150 : 8),
             children: [
-              if (archived.isNotEmpty && !_showArchived &&
+              if (archived.isNotEmpty &&
+                  !_showArchived &&
                   (_folder == null || group != null))
-                ListTile(
-                  leading:
-                      const CircleAvatar(child: Icon(Icons.archive_outlined)),
-                  title: const Text('Đã lưu trữ'),
-                  subtitle: Text(archived.map((c) => c.name).join(', '),
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                _row(
+                  avatar: GradientCircle(
+                      colors: const [Color(0xFFB8C2CC), Color(0xFF9AA6B2)],
+                      size: isMobile ? 56 : 46,
+                      child: const Icon(Icons.archive)),
+                  title: 'Đã lưu trữ',
+                  lines: [
+                    Text(archived.map((c) => c.name).join(', '),
+                        maxLines: 1, overflow: TextOverflow.ellipsis)
+                  ],
                   onTap: () => setState(() => _showArchived = true),
                 ),
               for (final c in visible) _channelTile(c),
@@ -574,48 +1022,179 @@ class _HomePageState extends State<HomePage> {
     ]);
   }
 
+  /// Một dòng của danh sách kênh; [selected] thì chữ trắng trên nền xanh.
+  Widget _row({
+    Widget? avatar,
+    Widget? icon,
+    required String title,
+    required List<Widget> lines,
+    Widget? time,
+    bool pinned = false,
+    bool selected = false,
+    bool compact = false,
+    required VoidCallback onTap,
+    void Function(Offset)? onMenu,
+    VoidCallback? onLongPress,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final hint = selected ? Colors.white : scheme.onSurfaceVariant;
+    final body = IconTheme.merge(
+      data: IconThemeData(color: hint),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (avatar != null) ...[avatar, const SizedBox(width: 11)],
+        Expanded(
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 2),
+                Row(children: [
+                  if (icon != null) ...[icon, const SizedBox(width: 6)],
+                  Expanded(
+                    child: Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: isMobile ? 16.5 : 14,
+                            fontWeight: FontWeight.w600,
+                            color: selected ? Colors.white : null)),
+                  ),
+                  if (time != null) ...[const SizedBox(width: 6), time],
+                ]),
+                const SizedBox(height: 3),
+                DefaultTextStyle.merge(
+                  style: TextStyle(fontSize: isMobile ? 15 : 13.5, color: hint),
+                  child: Row(children: [
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: lines)),
+                    if (pinned)
+                      Transform.rotate(
+                          angle: .6,
+                          child: Icon(Icons.push_pin, size: 15, color: hint)),
+                  ]),
+                ),
+              ]),
+        ),
+      ]),
+    );
+    return Material(
+      color: selected ? TgColors.of(context).selected : Colors.transparent,
+      shape: compact && isMobile
+          ? Border(bottom: BorderSide(color: scheme.outlineVariant))
+          : null,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        onSecondaryTapUp:
+            onMenu == null ? null : (d) => onMenu(d.globalPosition),
+        child: Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: isMobile ? 14 : 10, vertical: 7),
+            child: body),
+      ),
+    );
+  }
+
+  /// Dòng xem trước: ảnh nhỏ rồi chữ; không có chữ thì ghi loại bằng màu nhấn.
+  Widget _preview(Item? item, {required bool selected}) {
+    if (item == null) return const Text('Chưa có gì', maxLines: 1);
+    final scheme = Theme.of(context).colorScheme;
+    final plain = item.kind.isText || item.body.isNotEmpty;
+    return Row(children: [
+      if (item.kind.isVisual) ...[
+        ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: SizedBox.square(
+                dimension: 18,
+                child: MediaThumb(item: item, store: widget.store))),
+        const SizedBox(width: 5),
+      ],
+      Expanded(
+        child: Text(
+            item.kind.isVisual && plain
+                ? plainText(item.body).trim().split('\n').first
+                : summaryOf(item),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: plain || selected ? null : scheme.primary)),
+      ),
+    ]);
+  }
+
   Widget _channelTile(Channel c, {bool general = false}) {
     final scheme = Theme.of(context).colorScheme;
     final isGroup = !general && _isGroup(c);
+    final compact = _groupId != null;
     final latest = isGroup ? _latestOf(c) : _latest[c.id];
+    final wide = MediaQuery.sizeOf(context).width >= 800;
+    final selected = wide &&
+        c.id == _selectedId &&
+        (!isGroup || _latest[c.id] != null || _topicsOf(c).isEmpty);
     final draft =
         c.id == _selectedId ? '' : Prefs.instance.draft(c.id).trim();
-    void menu(Offset at) => general ? null : _channelMenu(c, at);
-    return GestureDetector(
-      onSecondaryTapUp: (d) => menu(d.globalPosition),
-      onLongPressStart: (d) => menu(d.globalPosition),
-      child: ListTile(
-        selected: c.id == _selectedId,
-        selectedTileColor: scheme.secondaryContainer,
-        leading: CircleAvatar(
-            child: Text(general ? '#' : c.emoji,
-                style: const TextStyle(fontSize: 20))),
-        title: Text(general ? 'Chung' : c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: draft.isNotEmpty
-            ? Text.rich(
-                TextSpan(children: [
-                  TextSpan(
-                      text: 'Nháp: ', style: TextStyle(color: scheme.error)),
-                  TextSpan(text: draft.replaceAll('\n', ' ')),
-                ]),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis)
-            : Text(latest == null ? 'Chưa có gì' : summaryOf(latest),
-                maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (isGroup) const Icon(Icons.forum_outlined, size: 14),
-          if (c.pinned && !general) const Icon(Icons.push_pin, size: 14),
-          if (latest != null) ...[
-            const SizedBox(width: 4),
-            Text(formatDay(latest.createdAt) == 'Hôm nay'
-                ? formatTime(latest.createdAt)
-                : formatDay(latest.createdAt)),
-          ],
-        ]),
-        onTap: isGroup
-            ? () => setState(() => _groupId = c.id)
-            : () => _open(c.id),
-      ),
+    final hint = selected ? Colors.white : scheme.onSurfaceVariant;
+    final topics = isGroup ? _sorted(_topicsOf(c)) : const <Channel>[];
+    void pick() => setState(() => _picked.contains(c.id)
+        ? _picked.remove(c.id)
+        : _picked.add(c.id));
+    return _row(
+      compact: compact,
+      selected: selected,
+      pinned: c.pinned && !general,
+      avatar: compact
+          ? null
+          : Stack(clipBehavior: Clip.none, children: [
+              ChannelAvatar(c, size: isMobile ? 56 : 46, square: isGroup),
+              if (_picked.contains(c.id))
+                const Positioned(right: -3, bottom: -3, child: _Picked()),
+            ]),
+      icon: _picked.contains(c.id) && compact
+          ? const _Picked()
+          : compact
+              ? general
+                  ? const Icon(Icons.tag, size: 19)
+                  : Text(c.emoji, style: const TextStyle(fontSize: 16))
+              : null,
+      title: general ? 'Chung' : c.name,
+      time: latest == null
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              if (latest.sender == null)
+                Icon(Icons.done_all,
+                    size: 16,
+                    color: selected ? Colors.white : TgColors.of(context).meta),
+              const SizedBox(width: 3),
+              Text(formatListTime(latest.createdAt),
+                  style: TextStyle(fontSize: 12.5, color: hint)),
+            ]),
+      lines: [
+        if (topics.isNotEmpty)
+          Text(topics.take(4).map((t) => '${t.emoji} ${t.name}').join('  '),
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (draft.isNotEmpty)
+          Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                    text: 'Nháp: ', style: TextStyle(color: scheme.error)),
+                TextSpan(text: draft.replaceAll('\n', ' ')),
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis)
+        else
+          _preview(latest, selected: selected),
+      ],
+      onTap: _picked.isNotEmpty
+          ? general
+              ? () {}
+              : pick
+          : isGroup
+              ? () => setState(() => _groupId = c.id)
+              : () => _open(c.id),
+      onLongPress: isMobile && !general ? pick : null,
+      onMenu: general ? null : (at) => _channelMenu(c, at),
     );
   }
 
@@ -631,25 +1210,24 @@ class _HomePageState extends State<HomePage> {
           final names = {for (final c in _channels ?? <Channel>[]) c.id: c};
           return ListView(children: [
             for (final item in feed.items)
-              ListTile(
-                leading: Icon(kindIcon(item.kind)),
-                title: Text(
-                    item.kind.isText ? summaryOf(item) : item.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-                subtitle: Text(
-                    '${[
-                      ?names[names[item.channelId]?.parentId]?.name,
-                      names[item.channelId]?.name ?? '',
-                    ].join(' › ')} · ${formatDay(item.createdAt)}'),
-                onTap: names.containsKey(item.channelId)
-                    ? () => _open(item.channelId, item)
-                    : null,
-                trailing: IconButton(
-                  tooltip: 'Mở',
-                  icon: const Icon(Icons.open_in_new),
-                  onPressed: () => _actions.open(context, item),
-                ),
+              _row(
+                avatar: names[item.channelId] == null
+                    ? null
+                    : ChannelAvatar(names[item.channelId]!,
+                        size: isMobile ? 56 : 46),
+                title: [
+                  ?names[names[item.channelId]?.parentId]?.name,
+                  names[item.channelId]?.name ?? '',
+                ].join(' › '),
+                time: Text(formatListTime(item.createdAt),
+                    style: const TextStyle(fontSize: 12.5)),
+                lines: [
+                  Text(item.kind.isText ? summaryOf(item) : item.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
+                onTap: () => names.containsKey(item.channelId)
+                    ? _open(item.channelId, item)
+                    : _actions.open(context, item),
               ),
             if (feed.loading)
               const Padding(
@@ -660,6 +1238,22 @@ class _HomePageState extends State<HomePage> {
                   onPressed: feed.loadMore, child: const Text('Xem thêm')),
           ]);
         },
+      );
+}
+
+class _Picked extends StatelessWidget {
+  const _Picked();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF5DC44F),
+            border: Border.all(
+                color: Theme.of(context).colorScheme.surface, width: 2)),
+        child: const Icon(Icons.check, size: 13, color: Colors.white),
       );
 }
 

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_secure_storage_windows/flutter_secure_storage_windows.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:super_note/data/demo_store.dart';
@@ -45,13 +46,13 @@ Item photo(String id, String? album) => Item(
     createdAt: DateTime(2026), albumId: album);
 
 Future<void> menu(WidgetTester tester, Finder target, String choice) async {
-  await tester.longPress(target);
+  await tester.tap(target, buttons: kSecondaryButton);
   await tester.pumpAndSettle();
   await tester.tap(find.text(choice));
   await tester.pumpAndSettle();
 }
 
-Finder rich(String text) => find.text(text, findRichText: true);
+Finder rich(String text) => find.textContaining(text, findRichText: true);
 
 void main() {
   setUp(() async {
@@ -117,7 +118,7 @@ void main() {
 
     await menu(tester, rich('câu trả lời'), 'Ghim');
     expect(find.text('Đã ghim'), findsOneWidget);
-    await menu(tester, rich('câu trả lời').last, '⭐');
+    await menu(tester, rich('câu trả lời').first, '⭐');
     expect(find.widgetWithText(ChoiceChip, '⭐'), findsOneWidget);
     await tester.tap(find.widgetWithText(ChoiceChip, '⭐'));
     await tester.pumpAndSettle();
@@ -126,9 +127,9 @@ void main() {
     await tester.pumpAndSettle();
 
     await menu(tester, rich('mục gốc').last, 'Chọn');
-    await tester.tap(rich('câu trả lời').last, warnIfMissed: false);
+    await tester.tap(rich('câu trả lời').first, warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(find.text('2'), findsOneWidget);
+    expect(find.text('Đã chọn 2'), findsOneWidget);
     await tester.tap(find.byTooltip('Chuyển tiếp'));
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Kênh B'));
@@ -151,10 +152,10 @@ void main() {
     await tester.enterText(find.byType(TextField).last, 'Riêng');
     await tester.tap(find.text('Lưu'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Riêng'));
+    await tester.tap(find.text('Riêng'));
     await tester.pumpAndSettle();
     expect(find.text('Kênh B'), findsNothing);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Tất cả'));
+    await tester.tap(find.text('Tất cả'));
     await tester.pumpAndSettle();
     await menu(tester, find.text('Kênh B'), 'Ghim lên đầu');
     expect(tester.getTopLeft(find.text('Kênh B')).dy,
@@ -231,7 +232,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(rich('mục đầu tiên'), findsOneWidget);
     expect(find.byTooltip('Xuống mới nhất'), findsOneWidget);
-    await tester.tap(find.byTooltip('Kho của kênh'));
+    await tester.tap(find.text('Dài'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Ghi chú'));
     await tester.pumpAndSettle();
@@ -310,22 +311,24 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Gửi'));
     await tester.pumpAndSettle();
-    final note = find.text('Đặt vé máy bay', findRichText: true);
+    final note = rich('Đặt vé máy bay');
     expect(note, findsOneWidget);
 
-    await tester.longPress(note);
+    // Chạm mở menu, nhấn giữ vào chế độ chọn, như Telegram Android.
+    await tester.tap(note);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sửa'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'Đặt khách sạn');
     await tester.tap(find.text('Lưu'));
     await tester.pumpAndSettle();
-    final edited = find.text('Đặt khách sạn', findRichText: true);
+    final edited = rich('Đặt khách sạn');
     expect(edited, findsOneWidget);
 
     await tester.longPress(edited);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Xóa'));
+    expect(find.text('Đã chọn 1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Xóa'));
     await tester.pumpAndSettle();
     expect(edited, findsNothing);
     await tester.tap(find.text('Hoàn tác'));

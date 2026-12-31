@@ -29,7 +29,11 @@ class TgMessage {
     this.pinned = false,
     this.missingFile = false,
     this.topic,
+    this.incoming = false,
   });
+
+  /// Do người khác gửi; [text] mở đầu bằng tên người đó.
+  final bool incoming;
 
   /// Mã chủ đề chứa tin; null nếu nằm ở phần chung.
   final int? topic;
@@ -285,6 +289,7 @@ TgMessage _parseMessage(Map<String, dynamic> m, String folder,
     },
     size: size,
     topic: topic,
+    incoming: sender != null,
     replyTo: m['reply_to_message_id'] == topic
         ? null
         : m['reply_to_message_id'] as int?,
@@ -397,7 +402,7 @@ class TelegramImport extends ChangeNotifier {
             () => store.items(channelId: id, pageToken: token, limit: 1000));
         for (final item in page.items) {
           if (item.importId != null) {
-            ids[item.importId!] = Future.value(item.id);
+            ids[item.importId!.replaceFirst('@', '')] = Future.value(item.id);
           }
         }
         token = page.nextToken;
@@ -434,6 +439,7 @@ class TelegramImport extends ChangeNotifier {
   /// null nếu không gửi được; không bao giờ ném lỗi.
   Future<String?> _send(TgChat chat, String channelId, TgMessage m, String key,
       Future<String?>? reply) async {
+    final id = m.incoming ? '$key@' : key;
     try {
       final replyTo = await reply;
       final item = await _retry(
@@ -441,7 +447,7 @@ class TelegramImport extends ChangeNotifier {
             ? store.addNote(channelId, m.text,
                 replyTo: replyTo,
                 createdAt: m.at,
-                importId: key,
+                importId: id,
                 pinned: m.pinned)
             : store.upload(
                 channelId,
@@ -457,12 +463,12 @@ class TelegramImport extends ChangeNotifier {
                 replyTo: replyTo,
                 albumId: m.album,
                 createdAt: m.at,
-                importId: key,
+                importId: id,
                 pinned: m.pinned,
                 isCancelled: () => _stop,
               ),
         // Mất phản hồi giữa chừng: có thể Drive đã nhận rồi.
-        alreadyDone: () => store.findImported(channelId, key),
+        alreadyDone: () => store.findImported(channelId, id),
       );
       done++;
       _failedInRow = 0;

@@ -10,6 +10,7 @@ import '../data/note_store.dart';
 import '../platform/audio_player.dart';
 import '../platform/file_actions.dart';
 import 'item_bubble.dart';
+import 'tg_widgets.dart';
 
 /// Xem ảnh và video toàn màn hình, lướt qua các mục khác.
 class MediaViewer extends StatefulWidget {
@@ -47,6 +48,15 @@ class _MediaViewerState extends State<MediaViewer> {
         duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
   }
 
+  String _when(Item item) =>
+      '${formatDayLong(item.createdAt)} lúc ${formatTime(item.createdAt)}';
+
+  Widget _save(Item item) => IconButton(
+      tooltip: saveLabel,
+      color: Colors.white,
+      onPressed: () => widget.onSave(context, item),
+      icon: const Icon(Icons.download_outlined));
+
   @override
   Widget build(BuildContext context) {
     final item = widget.items[_index];
@@ -60,26 +70,26 @@ class _MediaViewerState extends State<MediaViewer> {
       child: Focus(
         autofocus: true,
         child: Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: ListTile(
-              contentPadding: EdgeInsets.zero,
-              textColor: Colors.white,
-              title: Text(item.name,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                  '${_index + 1}/${widget.items.length} · '
-                  '${formatDay(item.createdAt)} ${formatTime(item.createdAt)}'),
-            ),
-            actions: [
-              IconButton(
-                  tooltip: saveLabel,
-                  onPressed: () => widget.onSave(context, item),
-                  icon: const Icon(Icons.download_outlined)),
-            ],
-          ),
+          backgroundColor: isMobile ? Colors.black : const Color(0xE6000000),
+          appBar: isMobile
+              ? AppBar(
+                  backgroundColor: Colors.black,
+                  foregroundColor: Colors.white,
+                  iconTheme: const IconThemeData(color: Colors.white),
+                  actionsIconTheme: const IconThemeData(color: Colors.white),
+                  title: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${_index + 1} trên ${widget.items.length}',
+                            style: const TextStyle(
+                                fontSize: 17, color: Colors.white)),
+                        Text(_when(item),
+                            style: const TextStyle(
+                                fontSize: 13, color: Colors.white70)),
+                      ]),
+                  actions: [_save(item)],
+                )
+              : null,
           body: Column(children: [
             Expanded(
               child: Stack(children: [
@@ -117,18 +127,42 @@ class _MediaViewerState extends State<MediaViewer> {
                           color: Colors.white,
                           onPressed: () => _go(1),
                           icon: const Icon(Icons.chevron_right, size: 36))),
+                if (!isMobile)
+                  Align(
+                      alignment: Alignment.topRight,
+                      child: IconButton(
+                          tooltip: 'Đóng',
+                          color: Colors.white,
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.close))),
               ]),
             ),
-            if (item.text.isNotEmpty)
+            if (item.body.isNotEmpty)
               SafeArea(
                 top: false,
                 child: Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Text(item.text,
+                  child: Text(item.body,
                       maxLines: 4,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white)),
                 ),
+              ),
+            if (!isMobile)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 8, 8),
+                child: Row(children: [
+                  Expanded(
+                    child: Text(
+                        '${item.kind.label} ${_index + 1} trên ${widget.items.length}\n'
+                        '${item.name} · ${_when(item)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 13, color: Colors.white)),
+                  ),
+                  _save(item),
+                ]),
               ),
           ]),
         ),

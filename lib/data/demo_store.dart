@@ -28,6 +28,13 @@ class DemoStore implements NoteStore {
           at: now.subtract(Duration(hours: 2, seconds: -i)), albumId: 'mau');
     }
     note(home, 'Mua sữa, trứng, rau cải', const Duration(minutes: 40));
+    final diary = _channel('Nhật ký', '📔', topics: true);
+    final trip = _channel('Đà Lạt 2027', '🏕️', parentId: diary);
+    final books = _channel('Sách đang đọc', '📚', parentId: diary);
+    note(trip, 'Đặt phòng trước **15/1**', const Duration(days: 2));
+    note(trip, 'Danh sách đồ mang theo:\n- [x] Áo ấm\n- [ ] Sạc dự phòng',
+        const Duration(minutes: 90));
+    note(books, 'Đọc tới chương 7', const Duration(days: 3));
   }
 
   /// Ảnh BMP 64x64 một màu, đủ để thấy album mà không cần kèm file ảnh.

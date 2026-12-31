@@ -34,8 +34,12 @@ String toggleTask(String text, int line) {
 }
 
 class FormattedText extends StatefulWidget {
-  const FormattedText(this.text, {super.key, this.onToggleTask});
+  const FormattedText(this.text,
+      {super.key, this.onToggleTask, this.trailing});
   final String text;
+
+  /// Đặt ở góc dưới phải, chữ dòng cuối tự chừa chỗ (giờ gửi).
+  final Widget? trailing;
 
   /// null: ô đánh dấu chỉ để xem.
   final void Function(int line)? onToggleTask;
@@ -134,10 +138,20 @@ class _FormattedTextState extends State<FormattedText> {
     final buffer = <String>[];
     var quote = false;
 
-    void flush() {
+    final trailing = widget.trailing;
+    var reserved = false;
+    void flush({bool last = false}) {
       if (buffer.isEmpty) return;
-      final text = Text.rich(TextSpan(
-          children: _spans(buffer.join('\n'), base, scheme.primary)));
+      reserved = last && !quote && trailing != null;
+      final text = Text.rich(TextSpan(children: [
+        ..._spans(buffer.join('\n'), base, scheme.primary),
+        if (reserved)
+          WidgetSpan(
+              child: Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Visibility.maintain(
+                      visible: false, child: trailing!))),
+      ]));
       blocks.add(quote
           ? Container(
               margin: const EdgeInsets.symmetric(vertical: 2),
@@ -154,7 +168,7 @@ class _FormattedTextState extends State<FormattedText> {
     }
 
     var lineNumber = 0;
-    void addLines(String part) {
+    void addLines(String part, {bool last = false}) {
       for (final line in part.split('\n')) {
         final task = _task.firstMatch(line);
         final isQuote = line.startsWith('>');
@@ -192,7 +206,7 @@ class _FormattedTextState extends State<FormattedText> {
         }
         lineNumber++;
       }
-      flush();
+      flush(last: last);
       lineNumber--; // Dòng cuối nối tiếp với phần sau.
     }
 
@@ -219,12 +233,19 @@ class _FormattedTextState extends State<FormattedText> {
       if (end < widget.text.length && widget.text[end] == '\n') end++;
       lineNumber = '\n'.allMatches(widget.text.substring(0, end)).length;
     }
-    if (end < widget.text.length) addLines(widget.text.substring(end));
+    if (end < widget.text.length) addLines(widget.text.substring(end), last: true);
 
-    if (blocks.length == 1) return blocks.single;
-    return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: blocks);
+    final content = blocks.length == 1
+        ? blocks.single
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: blocks);
+    if (trailing == null) return content;
+    return Stack(children: [
+      Padding(
+          padding: EdgeInsets.only(bottom: reserved ? 0 : 18), child: content),
+      Positioned(right: 0, bottom: 0, child: trailing),
+    ]);
   }
 }

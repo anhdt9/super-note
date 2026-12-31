@@ -9,6 +9,8 @@ import '../platform/audio_player.dart';
 import '../platform/file_actions.dart';
 import 'dialogs.dart';
 import 'formatted_text.dart';
+import 'telegram_theme.dart';
+import 'tg_widgets.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String formatTime(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
@@ -25,37 +27,77 @@ String formatDay(DateTime t, {DateTime? now}) {
 String formatDuration(Duration d) =>
     '${d.inHours > 0 ? '${d.inHours}:' : ''}${_two(d.inMinutes % 60)}:${_two(d.inSeconds % 60)}';
 
+String formatDayLong(DateTime t) {
+  final day = formatDay(t);
+  if (day.startsWith('H')) return day;
+  final year = t.year == DateTime.now().year ? '' : ', ${t.year}';
+  return '${t.day} tháng ${t.month}$year';
+}
+
+/// Giờ hoặc ngày ở danh sách kênh: 10:03, Th 4, 23/12, 30/9/25.
+String formatListTime(DateTime t) {
+  final now = DateTime.now();
+  final days = DateTime.utc(now.year, now.month, now.day)
+      .difference(DateTime.utc(t.year, t.month, t.day))
+      .inDays;
+  if (days == 0) return formatTime(t);
+  if (days > 0 && days < 7) {
+    return t.weekday == DateTime.sunday ? 'CN' : 'Th ${t.weekday + 1}';
+  }
+  final year = t.year == now.year ? '' : '/${_two(t.year % 100)}';
+  return '${t.day}/${t.month}$year';
+}
+
+/// Vị trí của bong bóng trong dãy tin liền nhau.
+typedef BubbleShape = ({bool left, bool joinTop, bool joinBottom});
+const _single = (left: false, joinTop: false, joinBottom: false);
+
+/// Bề rộng tối đa của một tin.
+double bubbleWidth(double available) =>
+    (available * (available < 600 ? .84 : .7)).clamp(200, 440).toDouble();
+
 class _BubbleFrame extends StatelessWidget {
-  const _BubbleFrame({required this.child, this.highlighted = false});
+  const _BubbleFrame(
+      {required this.child, this.shape = _single, this.incoming = false});
   final Widget child;
-  final bool highlighted;
+  final BubbleShape shape;
+  final bool incoming;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = TgColors.of(context);
+    final theme = Theme.of(context);
+    // Bong bóng xanh đậm ở chế độ tối: link và biểu tượng phải sáng hơn nền.
+    final inner = theme.brightness == Brightness.dark && !incoming
+        ? Theme(
+            data: theme.copyWith(
+                colorScheme: theme.colorScheme
+                    .copyWith(primary: const Color(0xFFC4DDFF))),
+            child: child)
+        : child;
     return Align(
-      alignment: Alignment.centerRight,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-            maxWidth: (MediaQuery.sizeOf(context).width * .85)
-                .clamp(0, 460)
-                .toDouble()),
-        child: Card(
-          elevation: 0,
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-          color: highlighted
-              ? scheme.tertiaryContainer
-              : scheme.primaryContainer,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(16),
-              topRight: Radius.circular(16),
-              bottomLeft: Radius.circular(16),
-              bottomRight: Radius.circular(4),
+      alignment: shape.left ? Alignment.centerLeft : Alignment.centerRight,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+            8, shape.joinTop ? 1 : 3, 8, shape.joinBottom ? 1 : 3),
+        child: PhysicalShape(
+          clipper: BubbleClipper(
+              incoming: shape.left,
+              joinTop: shape.joinTop,
+              joinBottom: shape.joinBottom),
+          clipBehavior: Clip.antiAlias,
+          elevation: .6,
+          shadowColor: Colors.black38,
+          color: incoming ? colors.bubbleIn : colors.bubble,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: EdgeInsets.only(
+                  left: shape.left ? BubbleClipper.tail : 0,
+                  right: shape.left ? 0 : BubbleClipper.tail),
+              child: inner,
             ),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: child,
         ),
       ),
     );
@@ -64,7 +106,15 @@ class _BubbleFrame extends StatelessWidget {
 
 /// Một dòng tóm tắt, dùng ở danh sách kênh, trả lời và thanh ghim.
 String summaryOf(Item item) {
-  final text = plainText(item.text).trim().split('\n').first;
+  final sender = item.sender;
+  if (sender != null && item.body.isNotEmpty) {
+    return '$sender: ${_summary(item, item.body)}';
+  }
+  return _summary(item, item.text);
+}
+
+String _summary(Item item, String full) {
+  final text = plainText(full).trim().split('\n').first;
   if (item.kind.isText) return text;
   final label = switch (item.kind) {
     ItemKind.file || ItemKind.audio => item.name,
@@ -88,21 +138,38 @@ class QuoteStrip extends StatelessWidget {
     return InkWell(
       onTap: item == null ? null : onTap,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: scheme.primary.withValues(alpha: .1),
-          border: Border(left: BorderSide(color: scheme.primary, width: 3)),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (item != null && !item.kind.isText) ...[
-            Icon(kindIcon(item.kind), size: 16, color: scheme.primary),
-            const SizedBox(width: 6),
-          ],
-          Flexible(
-            child: Text(item == null ? 'Mục đã xóa' : summaryOf(item),
-                maxLines: 1, overflow: TextOverflow.ellipsis),
+            color: scheme.primary.withValues(alpha: .12),
+            borderRadius: BorderRadius.circular(5)),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+              border:
+                  Border(left: BorderSide(color: scheme.primary, width: 3))),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(9, 3, 8, 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(item?.sender ?? 'Trả lời',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w600)),
+                Text(
+                    item == null
+                        ? 'Mục đã xóa'
+                        : _summary(item, item.body),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.5)),
+              ],
+            ),
           ),
-        ]),
+        ),
       ),
     );
   }
@@ -137,6 +204,8 @@ class ItemBubble extends StatelessWidget {
     required this.on,
     required this.selected,
     required this.selecting,
+    required this.maxWidth,
+    this.shape = _single,
     this.highlighted = false,
   });
 
@@ -145,27 +214,36 @@ class ItemBubble extends StatelessWidget {
   final BubbleCallbacks on;
   final Set<String> selected;
   final bool selecting, highlighted;
+  final double maxWidth;
+  final BubbleShape shape;
 
-  Widget _interactive(Item item, Widget child) => GestureDetector(
+  /// Như Telegram: điện thoại chạm mở menu, giữ để chọn; máy tính bấm chuột
+  /// phải mở menu, bấm đúp để trả lời.
+  Widget _interactive(Item item, Widget child, {VoidCallback? onTap, bool childHandles = false}) =>
+      GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: selecting ? () => on.toggleSelect(item) : null,
+        onTap: selecting ? () => on.toggleSelect(item) : onTap,
+        onTapUp: !selecting && onTap == null && isMobile
+            ? (d) => on.menu(item, d.globalPosition)
+            : null,
+        onDoubleTap: !selecting && onTap == null && !isMobile
+            ? () => on.reply(item)
+            : null,
         onSecondaryTapUp:
             selecting ? null : (d) => on.menu(item, d.globalPosition),
-        onLongPressStart:
-            selecting ? null : (d) => on.menu(item, d.globalPosition),
-        child: IgnorePointer(ignoring: selecting, child: child),
+        onLongPress: selecting ? null : () => on.toggleSelect(item),
+        child: IgnorePointer(ignoring: selecting && !childHandles, child: child),
       );
 
-  Widget _tile(BuildContext context, Item item) => _interactive(
+  Widget _tile(Item item) => _interactive(
         item,
+        onTap: () => on.open(item),
         Stack(fit: StackFit.expand, children: [
-          InkWell(
-              onTap: () => on.open(item),
-              child: MediaThumb(item: item, store: store)),
+          MediaThumb(item: item, store: store),
           if (selecting)
             Align(
                 alignment: Alignment.topRight,
-                child: _Check(selected.contains(item.id))),
+                child: _Check(selected.contains(item.id), onMedia: true)),
         ]),
       );
 
@@ -174,114 +252,193 @@ class ItemBubble extends StatelessWidget {
     final head = group.first;
     final captioned =
         group.where((i) => i.text.isNotEmpty).firstOrNull ?? head;
-    final replyTo =
-        group.map((i) => i.replyTo).nonNulls.firstOrNull;
-    final small = Theme.of(context).textTheme.bodySmall;
+    final replyTo = group.map((i) => i.replyTo).nonNulls.firstOrNull;
+    final sender = captioned.sender;
+    final colors = TgColors.of(context);
     final album = group.length > 1;
+    final visual = album || head.kind.isVisual;
+    final tags = {for (final i in group) ...i.tags};
+    final caption = captioned.body;
+    final showSender = sender != null && !shape.joinTop;
+
+    Widget meta(Color color) => Row(mainAxisSize: MainAxisSize.min, children: [
+          if (group.any((i) => i.pinned))
+            Padding(
+                padding: const EdgeInsets.only(right: 3),
+                child: Icon(Icons.push_pin, size: 12, color: color)),
+          Text(formatTime(head.createdAt),
+              style: TextStyle(fontSize: 12, color: color, height: 1.2)),
+          if (sender == null)
+            Padding(
+                padding: const EdgeInsets.only(left: 3),
+                child: Icon(Icons.done_all, size: 15, color: color)),
+        ]);
+    final metaColor = sender == null
+        ? colors.meta
+        : Theme.of(context).colorScheme.onSurfaceVariant;
+    // Có cảm xúc: giờ nằm cùng hàng với chúng, không nằm trong chữ.
+    final inlineMeta = tags.isEmpty ? meta(metaColor) : null;
+    final overlay = visual && caption.isEmpty && tags.isEmpty;
+
+    double? width;
+    Widget? media;
+    if (album) {
+      width = maxWidth;
+      final columns = group.length == 2 || group.length == 4 ? 2 : 3;
+      const gap = 2.0;
+      final side = (width - gap * (columns - 1)) / columns - .01;
+      media = Wrap(spacing: gap, runSpacing: gap, children: [
+        for (final item in group)
+          SizedBox.square(dimension: side, child: _tile(item)),
+      ]);
+    } else if (visual) {
+      final ratio = (head.aspectRatio ?? 4 / 3).clamp(.6, 2.2);
+      width = (420 * ratio).clamp(180, maxWidth).toDouble();
+      media = AspectRatio(
+          aspectRatio: ratio.toDouble(),
+          child: MediaThumb(item: head, store: store));
+    }
 
     final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (showSender)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(11, 6, 11, 0),
+            child: Text(sender,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontWeight: FontWeight.w600, color: nameColor(sender))),
+          ),
         if (replyTo != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+            padding: const EdgeInsets.fromLTRB(8, 7, 8, 0),
             child: FutureBuilder(
               future: on.resolve(replyTo),
               builder: (context, snapshot) =>
                   snapshot.connectionState != ConnectionState.done
-                      ? const SizedBox(height: 28)
+                      ? const SizedBox(height: 42)
                       : QuoteStrip(
                           item: snapshot.data,
                           onTap: () => on.jumpTo(replyTo)),
             ),
           ),
-        if (album)
-          LayoutBuilder(builder: (context, box) {
-            final columns = group.length == 2 || group.length == 4 ? 2 : 3;
-            const gap = 2.0;
-            final side =
-                ((box.maxWidth - gap * (columns - 1)) / columns).floorToDouble();
-            return Wrap(spacing: gap, runSpacing: gap, children: [
-              for (final item in group)
-                SizedBox.square(dimension: side, child: _tile(context, item)),
-            ]);
-          })
-        else if (head.kind.isVisual)
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 420),
-            child: AspectRatio(
-              aspectRatio: (head.aspectRatio ?? 4 / 3).clamp(.6, 2.2),
-              child: MediaThumb(item: head, store: store),
-            ),
-          )
-        else if (head.kind.isSound)
-          _SoundRow(item: head, store: store, onOpen: () => on.open(head))
+        if (media != null) ...[
+          if (showSender || replyTo != null) const SizedBox(height: 6),
+          Stack(children: [
+            media,
+            if (overlay)
+              Positioned(
+                right: 7,
+                bottom: 7,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                      color: Colors.black45,
+                      borderRadius: BorderRadius.circular(12)),
+                  child: meta(Colors.white),
+                ),
+              ),
+          ]),
+        ] else if (head.kind.isSound)
+          _SoundRow(item: head, onOpen: () => on.open(head))
         else if (!head.kind.isText)
-          ListTile(
-            leading: CircleAvatar(child: Icon(kindIcon(head.kind))),
-            title:
-                Text(head.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-            subtitle: Text(formatSize(head.size)),
-          ),
-        if (captioned.text.isNotEmpty)
+          _FileRow(item: head),
+        if (caption.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              // Ghi chú: ôm sát chữ. File: canh trái theo cả khung.
-              widthFactor: head.kind.isText ? 1 : null,
-              child: FormattedText(
-                captioned.truncated
-                    ? '${captioned.text}…\n\n(Bấm để xem toàn bộ)'
-                    : captioned.text,
-                onToggleTask: captioned.truncated
-                    ? null
-                    : (line) => on.toggleTask(captioned, line),
+            padding: EdgeInsets.fromLTRB(
+                11, showSender && media == null ? 1 : 6, 9, 5),
+            child: SizedBox(
+              // Ghi chú ôm sát chữ; chú thích trải hết khung.
+              width: head.kind.isText ? null : double.infinity,
+              child: DefaultTextStyle.merge(
+                style: TextStyle(fontSize: isMobile ? 16 : 14.5, height: 1.3),
+                child: FormattedText(
+                  captioned.truncated
+                      ? '$caption…\n\n(Bấm để xem toàn bộ)'
+                      : caption,
+                  trailing: inlineMeta,
+                  onToggleTask: captioned.truncated
+                      ? null
+                      : (line) => on.toggleTask(captioned,
+                          line + (sender == null ? 0 : 1)),
+                ),
               ),
             ),
+          )
+        else if (!overlay && inlineMeta != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(11, 0, 9, 5),
+            child: Align(
+                alignment: Alignment.centerRight,
+                widthFactor: head.kind.isText ? 1 : null,
+                child: inlineMeta),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-          child: Wrap(
-            spacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              for (final tag in {for (final i in group) ...i.tags})
-                InkWell(
-                  onTap: () => on.toggleTag(
-                      group.firstWhere((i) => i.tags.contains(tag)), tag),
-                  child: Text(tag, style: const TextStyle(fontSize: 16)),
-                ),
-              if (group.any((i) => i.pinned))
-                Icon(Icons.push_pin, size: 12, color: small?.color),
-              Text(formatTime(head.createdAt), style: small),
-            ],
+        if (tags.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(9, caption.isEmpty ? 6 : 0, 9, 6),
+            child: Wrap(
+              spacing: 5,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final tag in tags)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => on.toggleTag(
+                        group.firstWhere((i) => i.tags.contains(tag)), tag),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 2),
+                      decoration: BoxDecoration(
+                          color: metaColor.withValues(alpha: .22),
+                          borderRadius: BorderRadius.circular(14)),
+                      child: Text(tag, style: const TextStyle(fontSize: 16)),
+                    ),
+                  ),
+                meta(metaColor),
+              ],
+            ),
           ),
-        ),
       ],
     );
 
-    final bubble = _BubbleFrame(
-      highlighted:
-          highlighted || (!album && selected.contains(head.id)),
-      child: album
-          ? _interactiveCaption(captioned, body)
-          : _interactive(
-              head,
-              InkWell(
-                onTap: head.kind.isText && !head.truncated
-                    ? null
-                    : () => on.open(head),
-                child: body,
-              )),
+    final framed = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: SizedBox(
+          width: width ?? (head.kind.isText ? null : maxWidth.clamp(0, 330)),
+          child: body),
     );
-    if (selecting) {
-      return Row(children: [
-        if (!album) _Check(selected.contains(head.id)),
-        Expanded(child: bubble),
-      ]);
-    }
+    final bubble = _BubbleFrame(
+      shape: shape,
+      incoming: sender != null,
+      child: album
+          ? _interactive(captioned, framed, childHandles: true)
+          : _interactive(head, framed,
+              onTap: head.kind.isText && !head.truncated
+                  ? null
+                  : () => on.open(head)),
+    );
+    final marked = highlighted || group.any((i) => selected.contains(i.id));
+    final row = AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      color: marked
+          ? Theme.of(context).colorScheme.primary.withValues(alpha: .22)
+          : Colors.transparent,
+      child: selecting
+          ? InkWell(
+              onTap: album ? null : () => on.toggleSelect(head),
+              child: Row(children: [
+                if (!album) _Check(selected.contains(head.id)),
+                Expanded(child: bubble),
+              ]),
+            )
+          : bubble,
+    );
+    if (selecting || !isMobile) return row;
     // Vuốt sang trái để trả lời.
     return Dismissible(
       key: ValueKey('swipe-${head.id}'),
@@ -294,39 +451,78 @@ class ItemBubble extends StatelessWidget {
       background: const Align(
         alignment: Alignment.centerRight,
         child: Padding(
-            padding: EdgeInsets.only(right: 24), child: Icon(Icons.reply)),
+          padding: EdgeInsets.only(right: 20),
+          child: CircleAvatar(
+              radius: 16,
+              backgroundColor: Colors.black38,
+              foregroundColor: Colors.white,
+              child: Icon(Icons.reply, size: 20)),
+        ),
       ),
-      child: bubble,
+      child: row,
     );
   }
+}
 
-  /// Với album, từng ô ảnh tự nhận thao tác; phần còn lại thuộc về chú thích.
-  Widget _interactiveCaption(Item item, Widget child) => GestureDetector(
-        onSecondaryTapUp:
-            selecting ? null : (d) => on.menu(item, d.globalPosition),
-        onLongPressStart:
-            selecting ? null : (d) => on.menu(item, d.globalPosition),
-        child: child,
+class _FileRow extends StatelessWidget {
+  const _FileRow({required this.item});
+  final Item item;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(10, 9, 12, 2),
+        child: Row(children: [
+          CircleAvatar(
+              radius: 22,
+              backgroundColor: Theme.of(context).colorScheme.primary,
+              foregroundColor: item.sender == null &&
+                      Theme.of(context).brightness == Brightness.dark
+                  ? TgColors.of(context).bubble
+                  : Colors.white,
+              child: Icon(kindIcon(item.kind))),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(formatSize(item.size),
+                      style: TextStyle(
+                          fontSize: 13, color: TgColors.of(context).meta)),
+                ]),
+          ),
+        ]),
       );
 }
 
 class _Check extends StatelessWidget {
-  const _Check(this.value);
-  final bool value;
+  const _Check(this.value, {this.onMedia = false});
+  final bool value, onMedia;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.all(8),
-        child: Icon(value ? Icons.check_circle : Icons.circle_outlined,
-            color: Theme.of(context).colorScheme.primary),
+        padding: EdgeInsets.fromLTRB(onMedia ? 6 : 12, 6, 6, 6),
+        child: Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: value ? const Color(0xFF5DC44F) : Colors.black26,
+              border: Border.all(color: Colors.white, width: 1.6)),
+          child: value
+              ? const Icon(Icons.check, size: 16, color: Colors.white)
+              : null,
+        ),
       );
 }
 
 class _SoundRow extends StatelessWidget {
-  const _SoundRow(
-      {required this.item, required this.store, required this.onOpen});
+  const _SoundRow({required this.item, required this.onOpen});
   final Item item;
-  final NoteStore store;
   final VoidCallback onOpen;
 
   @override
@@ -341,9 +537,15 @@ class _SoundRow extends StatelessWidget {
             : item.duration;
         final max = (total?.inMilliseconds ?? 0).toDouble();
         return ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
           leading: IconButton.filled(
             tooltip: current && audio.playing ? 'Tạm dừng' : 'Phát',
             onPressed: onOpen,
+            style: IconButton.styleFrom(
+                foregroundColor: item.sender == null &&
+                        Theme.of(context).brightness == Brightness.dark
+                    ? TgColors.of(context).bubble
+                    : Colors.white),
             icon: current && audio.loading
                 ? const SizedBox.square(
                     dimension: 20,
@@ -413,15 +615,18 @@ class UploadBubble extends StatelessWidget {
       {super.key,
       required this.task,
       required this.onCancel,
-      required this.onRetry});
+      required this.onRetry,
+      this.shape = _single});
   final UploadTask task;
+  final BubbleShape shape;
   final VoidCallback onCancel, onRetry;
 
   @override
   Widget build(BuildContext context) {
     final failed = task.error != null;
     return _BubbleFrame(
-      child: ListTile(
+      shape: shape,
+      child: SizedBox(width: 330, child: ListTile(
         leading: failed
             ? Icon(Icons.error_outline,
                 color: Theme.of(context).colorScheme.error)
@@ -443,7 +648,7 @@ class UploadBubble extends StatelessWidget {
           IconButton(
               tooltip: 'Hủy', onPressed: onCancel, icon: const Icon(Icons.close)),
         ]),
-      ),
+      )),
     );
   }
 }
@@ -513,8 +718,11 @@ class _PreviewState extends State<MediaThumb> {
                   errorBuilder: (_, _, _) => placeholder),
             if (widget.item.kind == ItemKind.video)
               const Center(
-                  child: Icon(Icons.play_circle_fill,
-                      size: 48, color: Colors.white)),
+                  child: CircleAvatar(
+                      radius: 24,
+                      backgroundColor: Colors.black45,
+                      foregroundColor: Colors.white,
+                      child: Icon(Icons.play_arrow, size: 32))),
           ]);
         },
       ),

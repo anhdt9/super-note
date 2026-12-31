@@ -68,6 +68,8 @@
 	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Chọn ảnh và video để lưu vào Google Drive của bạn.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Chụp ảnh và quay video để lưu vào kênh.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Ghi âm và lưu vào Google Drive của bạn.</string>
 </dict>

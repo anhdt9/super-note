@@ -49,3 +49,5 @@ app.*.map.json
 
 # Cấu hình riêng (email chủ, OAuth client)
 /config.json
+
+/.claude/

@@ -15,7 +15,9 @@ import 'dialogs.dart';
 import 'home_page.dart';
 import 'item_actions.dart';
 import 'item_bubble.dart';
-import 'shared_media_page.dart';
+import 'channel_info.dart';
+import 'telegram_theme.dart';
+import 'tg_widgets.dart';
 
 /// Gom các mục liền nhau cùng album; trong nhóm cũ trước, giữa các nhóm mới trước.
 List<List<Item>> groupAlbums(List<Item> newestFirst) {
@@ -46,7 +48,13 @@ class ChatView extends StatefulWidget {
     required this.onActivity,
     this.jumpTo,
     this.onBack,
+    this.parent,
+    this.onEdit,
   });
+
+  /// Kênh cha, nếu đây là một chủ đề.
+  final Channel? parent;
+  final VoidCallback? onEdit;
 
   final Channel channel;
   final NoteStore store;
@@ -322,14 +330,30 @@ class ChatViewState extends State<ChatView> {
     });
   }
 
-  void _openInfo() => Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-          builder: (_) => SharedMediaPage(
-              channel: widget.channel,
-              store: widget.store,
-              actions: widget.actions,
-              onShowInChat: (item) => jumpTo(item.id))));
+  /// Khung thông tin ở cột thứ ba; giữ nguyên khi đổi kênh như Telegram.
+  static bool _infoOpen = false;
+  bool _roomForInfo = false;
+
+  Widget _info({VoidCallback? onClose}) => ChannelInfo(
+      key: ValueKey('info-${widget.channel.id}'),
+      channel: widget.channel,
+      subtitle: widget.parent?.name ?? 'kênh riêng tư',
+      store: widget.store,
+      actions: widget.actions,
+      onShowInChat: (item) => jumpTo(item.id),
+      onSearch: () => setState(() => _searching = true),
+      onEdit: widget.onEdit,
+      onMenu: widget.onChannelMenu,
+      onClose: onClose);
+
+  void _openInfo() {
+    if (_roomForInfo) {
+      setState(() => _infoOpen = !_infoOpen);
+      return;
+    }
+    Navigator.push(
+        context, MaterialPageRoute<void>(builder: (_) => _info()));
+  }
 
   late final _callbacks = BubbleCallbacks(
     open: (item) =>
@@ -379,98 +403,236 @@ class ChatViewState extends State<ChatView> {
           }
           attach(() => toSources(files));
         },
-        child: Scaffold(
-          backgroundColor: scheme.surfaceContainerLow,
-          appBar: _selected.isNotEmpty
-              ? _selectionBar()
-              : _searching
-                  ? _searchBar()
-                  : _normalBar(),
-          body: Stack(children: [
-            SafeArea(
-              child: Column(children: [
-                const NowPlayingBar(),
-                if (_pinned.isNotEmpty) _pinnedBar(scheme),
-                _tagBar(),
-                Expanded(
-                    child: _results != null
-                        ? _searchResults(_results!)
-                        : _messages()),
-                if (_selected.isEmpty)
-                  Composer(
-                    channelId: widget.channel.id,
-                    replyTo: _replyTo,
-                    onCancelReply: () => _setReply(null),
-                    onSend: send,
-                    onAttach: attach,
-                    onVoice: (source) => _upload([source], ''),
-                    onError: (text) => showMessage(context, text),
-                  ),
-              ]),
-            ),
-            if (_jumping)
-              const Align(
-                  alignment: Alignment.topCenter,
-                  child: LinearProgressIndicator()),
-            if (_dragging)
-              Positioned.fill(
-                child: ColoredBox(
-                  color: scheme.primaryContainer.withValues(alpha: .9),
-                  child: Center(
-                      child: Text('Thả tệp vào đây để gửi',
-                          style: Theme.of(context).textTheme.headlineSmall)),
-                ),
-              ),
-          ]),
-        ),
+        child: LayoutBuilder(builder: (context, box) {
+          _roomForInfo = !isMobile && box.maxWidth >= 760;
+          final chat = _chat(scheme);
+          if (!_roomForInfo || !_infoOpen) return chat;
+          return Row(children: [
+            Expanded(child: chat),
+            const VerticalDivider(width: 1),
+            SizedBox(
+                width: 320,
+                child: _info(
+                    onClose: () => setState(() => _infoOpen = false))),
+          ]);
+        }),
       ),
     );
   }
 
-  AppBar _normalBar() => AppBar(
+  Widget _chat(ColorScheme scheme) {
+    final selecting = _selected.isNotEmpty;
+    final bar = selecting
+        ? _selectionBar()
+        : _searching
+            ? _searchBar()
+            : _normalBar();
+    final top = Column(mainAxisSize: MainAxisSize.min, children: [
+      bar,
+      const NowPlayingBar(),
+      if (_pinned.isNotEmpty && !_searching) _pinnedBar(scheme),
+      _tagBar(),
+      if (isMobile && _selected.length == 1) _reactions(),
+    ]);
+    final content = _results != null
+        ? ColoredBox(
+            color: scheme.surface, child: _searchResults(_results!))
+        : _messages();
+    final composer = Composer(
+      channelId: widget.channel.id,
+      replyTo: _replyTo,
+      onCancelReply: () => _setReply(null),
+      onSend: send,
+      onAttach: attach,
+      onVoice: (source) => _upload([source], ''),
+      onError: (text) => showMessage(context, text),
+    );
+    return Scaffold(
+      body: Wallpaper(
+        child: Stack(children: [
+          SafeArea(
+            top: false,
+            child: Column(children: [
+              Expanded(
+                child: isMobile && _results == null
+                    // Tin cuộn phía sau các thanh nổi.
+                    ? Stack(children: [
+                        Positioned.fill(child: content),
+                        Positioned(top: 0, left: 0, right: 0, child: top),
+                      ])
+                    : Column(children: [top, Expanded(child: content)]),
+              ),
+              // Vẫn giữ ô soạn khi đang chọn để không mất chữ đang gõ.
+              Offstage(offstage: selecting, child: composer),
+              if (selecting && isMobile) _selectionActions(),
+            ]),
+          ),
+          if (_jumping)
+            const Align(
+                alignment: Alignment.topCenter,
+                child: LinearProgressIndicator()),
+          if (_dragging)
+            Positioned.fill(
+              child: ColoredBox(
+                color: scheme.surface.withValues(alpha: .93),
+                child: Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.file_upload_outlined,
+                        size: 56, color: scheme.primary),
+                    const SizedBox(height: 12),
+                    Text('Thả tệp vào đây để gửi',
+                        style: Theme.of(context).textTheme.titleLarge),
+                  ]),
+                ),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _bar(
+      {Widget? leading,
+      required Widget title,
+      VoidCallback? onTitle,
+      List<Widget> actions = const []}) {
+    final padded = Padding(
+        padding: EdgeInsets.only(left: isMobile ? 12 : 0, right: 8),
+        child: Align(
+            alignment: Alignment.centerLeft, heightFactor: 1, child: title));
+    if (isMobile) {
+      return SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
+          child: Row(spacing: 6, children: [
+            if (leading != null) Pill(child: SizedBox(width: 48, child: leading)),
+            Expanded(child: Pill(onTap: onTitle, child: padded)),
+            if (actions.isNotEmpty)
+              Pill(
+                  child: Row(
+                      mainAxisSize: MainAxisSize.min, children: actions)),
+          ]),
+        ),
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surface,
+      shape: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+      child: SizedBox(
+        height: 54,
+        child: Row(children: [
+          leading ?? const SizedBox(width: 16),
+          Expanded(
+              child: InkWell(
+                  onTap: onTitle,
+                  child: SizedBox(height: 54, child: padded))),
+          IconTheme.merge(
+              data: IconThemeData(color: scheme.onSurfaceVariant),
+              child: Row(children: actions)),
+          const SizedBox(width: 6),
+        ]),
+      ),
+    );
+  }
+
+  String get _count {
+    if (_feed.items.isEmpty) {
+      return widget.parent?.name ?? 'kênh riêng tư';
+    }
+    return '${_feed.items.length}${_feed.hasMore ? '+' : ''} tin nhắn';
+  }
+
+  Widget _normalBar() => _bar(
         leading: widget.onBack == null
             ? null
             : BackButton(onPressed: widget.onBack),
-        titleSpacing: widget.onBack == null ? null : 0,
-        title: InkWell(
-          onTap: _openInfo,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text('${widget.channel.emoji}  ${widget.channel.name}',
-                overflow: TextOverflow.ellipsis),
+        onTitle: _openInfo,
+        title: Row(children: [
+          if (isMobile) ...[
+            ChannelAvatar(widget.channel, size: 36),
+            const SizedBox(width: 10),
+          ],
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.channel.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: isMobile ? 17 : 14.5,
+                        height: 1.25,
+                        fontWeight: FontWeight.w600)),
+                ListenableBuilder(
+                    listenable: _feed,
+                    builder: (context, _) => Text(_count,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13,
+                            height: 1.25,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant))),
+              ],
+            ),
           ),
-        ),
+        ]),
         actions: [
-          IconButton(
-              tooltip: 'Tìm trong kênh',
-              onPressed: () => setState(() => _searching = true),
-              icon: const Icon(Icons.search)),
-          IconButton(
-              tooltip: 'Kho của kênh',
-              onPressed: _openInfo,
-              icon: const Icon(Icons.perm_media_outlined)),
+          if (!isMobile) ...[
+            IconButton(
+                tooltip: 'Tìm trong kênh',
+                onPressed: () => setState(() => _searching = true),
+                icon: const Icon(Icons.search)),
+            IconButton(
+                tooltip: 'Thông tin kênh',
+                color: _roomForInfo && _infoOpen
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
+                onPressed: _openInfo,
+                icon: const Icon(Icons.vertical_split_outlined)),
+          ],
           Builder(
             builder: (context) => IconButton(
               tooltip: 'Tùy chọn kênh',
               icon: const Icon(Icons.more_vert),
-              onPressed: () {
+              onPressed: () async {
                 final box = context.findRenderObject()! as RenderBox;
-                widget.onChannelMenu(
-                    box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                final at = box.localToGlobal(box.size.bottomRight(Offset.zero));
+                if (!isMobile) return widget.onChannelMenu(at);
+                final choice = await showTgMenu(context, at, const [
+                  TgMenuEntry('search', Icons.search, 'Tìm trong kênh'),
+                  TgMenuEntry('info', Icons.info_outline, 'Thông tin kênh'),
+                  TgMenuEntry('more', Icons.tune, 'Quản lý…'),
+                ]);
+                if (!mounted) return;
+                switch (choice) {
+                  case 'search':
+                    setState(() => _searching = true);
+                  case 'info':
+                    _openInfo();
+                  case 'more':
+                    widget.onChannelMenu(at);
+                }
               },
             ),
           ),
         ],
       );
 
-  AppBar _searchBar() => AppBar(
+  Widget _searchBar() => _bar(
         leading: BackButton(onPressed: () => setState(_closeSearch)),
         title: TextField(
           controller: _search,
           autofocus: true,
           onChanged: _onSearch,
           decoration: const InputDecoration(
-              hintText: 'Tìm trong kênh', border: InputBorder.none),
+              hintText: 'Tìm trong kênh',
+              isDense: true,
+              border: InputBorder.none),
         ),
         actions: [
           IconButton(
@@ -480,64 +642,170 @@ class ChatViewState extends State<ChatView> {
         ],
       );
 
-  AppBar _selectionBar() => AppBar(
-        leading: IconButton(
-            tooltip: 'Bỏ chọn',
-            onPressed: () => setState(_selected.clear),
-            icon: const Icon(Icons.close)),
-        title: Text('${_selected.length}'),
-        actions: [
-          IconButton(
-              tooltip: 'Sao chép chữ',
-              onPressed: () async {
-                await widget.actions.copyText(context, _selectedItems);
-                if (mounted) setState(_selected.clear);
-              },
-              icon: const Icon(Icons.copy)),
-          IconButton(
-              tooltip: 'Chuyển tiếp',
-              onPressed: () => _onSelected(widget.actions.forward),
-              icon: const Icon(Icons.forward)),
-          IconButton(
-              tooltip: 'Chuyển sang kênh khác',
-              onPressed: () => _onSelected(widget.actions.move),
-              icon: const Icon(Icons.drive_file_move_outline)),
-          IconButton(
-              tooltip: 'Xóa',
-              onPressed: () => _onSelected(widget.actions.delete),
-              icon: const Icon(Icons.delete_outline)),
-        ],
-      );
+  Widget _selectionBar() {
+    final cancel = IconButton(
+        tooltip: 'Bỏ chọn',
+        onPressed: () => setState(_selected.clear),
+        icon: const Icon(Icons.close));
+    Widget action(IconData icon, String tooltip, VoidCallback onPressed) =>
+        IconButton(
+            tooltip: tooltip,
+            visualDensity:
+                isMobile ? VisualDensity.compact : VisualDensity.standard,
+            onPressed: onPressed,
+            icon: Icon(icon));
+    final forward = !isMobile
+        ? [
+            FilledButton(
+                onPressed: () => _onSelected(widget.actions.forward),
+                child: Text('CHUYỂN TIẾP ${_selected.length}')),
+            const SizedBox(width: 8),
+            FilledButton(
+                onPressed: () => _onSelected(widget.actions.delete),
+                child: Text('XÓA ${_selected.length}')),
+            const SizedBox(width: 8),
+          ]
+        : const <Widget>[];
+    return _bar(
+      leading: cancel,
+      title: Text(
+          isMobile ? 'Đã chọn ${_selected.length}' : '',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+      actions: [
+        ...forward,
+        if (_selected.length == 1)
+          action(Icons.edit_outlined, 'Sửa', () async {
+            final item = _selectedItems.firstOrNull;
+            setState(_selected.clear);
+            if (item != null) await widget.actions.edit(context, item, _feed);
+          }),
+        action(Icons.copy_outlined, 'Sao chép chữ', () async {
+          await widget.actions.copyText(context, _selectedItems);
+          if (mounted) setState(_selected.clear);
+        }),
+        action(Icons.drive_file_move_outline, 'Chuyển sang kênh khác',
+            () => _onSelected(widget.actions.move)),
+        if (isMobile)
+          action(Icons.delete_outline, 'Xóa',
+              () => _onSelected(widget.actions.delete)),
+      ],
+    );
+  }
+
+  /// Hàng dưới khi đang chọn trên điện thoại.
+  Widget _selectionActions() {
+    Widget button(IconData icon, String label, VoidCallback onTap) => Expanded(
+          child: Tooltip(
+            message: label,
+            child: Pill(
+              onTap: onTap,
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(icon),
+                const SizedBox(width: 10),
+                Flexible(
+                    child: Text(label,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600))),
+              ]),
+            ),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+      child: Row(spacing: 6, children: [
+        if (_selected.length == 1)
+          button(Icons.reply, 'Trả lời', () {
+            final item = _selectedItems.firstOrNull;
+            setState(_selected.clear);
+            _setReply(item);
+          }),
+        button(Icons.shortcut, 'Chuyển tiếp',
+            () => _onSelected(widget.actions.forward)),
+      ]),
+    );
+  }
+
+  Widget _reactions() {
+    final item = _selectedItems.firstOrNull;
+    if (item == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: ReactionBar(
+        reactions: quickTags,
+        active: item.tags,
+        onTap: (tag) {
+          setState(_selected.clear);
+          widget.actions.toggleTag(context, item, tag, _feed);
+        },
+      ),
+    );
+  }
 
   Widget _pinnedBar(ColorScheme scheme) {
     final item = _pinned[_pinnedIndex];
-    return Material(
-      color: scheme.surface,
-      child: ListTile(
-        dense: true,
-        leading: Icon(Icons.push_pin_outlined, color: scheme.primary),
-        title: Text(
-            _pinned.length == 1
-                ? 'Đã ghim'
-                : 'Đã ghim ${_pinnedIndex + 1}/${_pinned.length}',
-            style: TextStyle(color: scheme.primary)),
-        subtitle: Text(summaryOf(item),
-            maxLines: 1, overflow: TextOverflow.ellipsis),
-        // Như Telegram: mỗi lần bấm nhảy tới mục ghim kế tiếp.
-        onTap: () {
-          jumpTo(item.id);
-          setState(() => _pinnedIndex = (_pinnedIndex + 1) % _pinned.length);
-        },
-        trailing: IconButton(
-          tooltip: 'Bỏ ghim',
-          icon: const Icon(Icons.close),
-          onPressed: () => widget.actions.guard(context, () async {
-            _feed.replace(await widget.store.setPinned(item, false));
-            await _loadPinned();
-          }),
-        ),
+    final row = Row(children: [
+      Container(
+          width: 3,
+          height: 34,
+          decoration: BoxDecoration(
+              color: scheme.primary, borderRadius: BorderRadius.circular(2))),
+      const SizedBox(width: 9),
+      if (item.kind.isVisual) ...[
+        ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: SizedBox.square(
+                dimension: 34,
+                child: MediaThumb(item: item, store: widget.store))),
+        const SizedBox(width: 9),
+      ],
+      Expanded(
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                  _pinned.length == 1
+                      ? 'Đã ghim'
+                      : 'Đã ghim ${_pinnedIndex + 1}/${_pinned.length}',
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w600)),
+              Text(summaryOf(item),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13.5)),
+            ]),
       ),
-    );
+      IconButton(
+        tooltip: 'Bỏ ghim',
+        color: scheme.onSurfaceVariant,
+        icon: const Icon(Icons.close, size: 20),
+        onPressed: () => widget.actions.guard(context, () async {
+          _feed.replace(await widget.store.setPinned(item, false));
+          await _loadPinned();
+        }),
+      ),
+    ]);
+    // Như Telegram: mỗi lần bấm nhảy tới mục ghim kế tiếp.
+    void next() {
+      jumpTo(item.id);
+      setState(() => _pinnedIndex = (_pinnedIndex + 1) % _pinned.length);
+    }
+
+    final padded = Padding(
+        padding: EdgeInsets.fromLTRB(isMobile ? 14 : 8, 4, 4, 4), child: row);
+    return isMobile
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 2),
+            child: Pill(onTap: next, child: padded))
+        : Material(
+            color: scheme.surface,
+            shape: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+            child: InkWell(onTap: next, child: padded));
   }
 
   Widget _tagBar() => ListenableBuilder(
@@ -602,31 +870,43 @@ class ChatViewState extends State<ChatView> {
             }
             return Center(
               child: _feed.isEmpty
-                  ? Text(_tag == null
+                  ? ServicePill(_tag == null
                       ? 'Gửi ghi chú, ảnh hoặc tệp đầu tiên'
                       : 'Không có mục nào gắn $_tag')
                   : const CircularProgressIndicator(),
             );
           }
           // Danh sách đảo ngược: vị trí 0 nằm dưới cùng.
+          return LayoutBuilder(builder: (context, box) {
+          final maxWidth = bubbleWidth(box.maxWidth);
+          // Cửa sổ rộng: mọi tin nằm bên trái, như Telegram Desktop.
+          final left = !isMobile && box.maxWidth >= 720;
+          final overlap = isMobile
+              ? MediaQuery.paddingOf(context).top +
+                  62 +
+                  (_pinned.isEmpty ? 0 : 54) +
+                  (_knownTags.isEmpty ? 0 : 44)
+              : 0.0;
           return Stack(children: [
             ScrollablePositionedList.builder(
               itemScrollController: _scroll,
               itemPositionsListener: _positions,
               reverse: true,
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: EdgeInsets.only(top: 8 + overlap, bottom: 8),
               itemCount: tasks.length + groups.length + 1,
               itemBuilder: (context, index) {
                 if (index < tasks.length) {
                   final task = tasks[index];
                   return UploadBubble(
                     task: task,
+                    shape: (left: left, joinTop: false, joinBottom: false),
                     onCancel: () => widget.uploads.cancel(task),
                     onRetry: () => widget.uploads.retry(task),
                   );
                 }
                 final i = index - tasks.length;
-                return i >= groups.length ? _older() : _row(groups, i);
+                return i >= groups.length ? _older()
+                    : _row(groups, i, left: left, maxWidth: maxWidth);
               },
             ),
             Positioned(
@@ -637,31 +917,50 @@ class ChatViewState extends State<ChatView> {
                 builder: (_, show, _) => show
                     ? FloatingActionButton.small(
                         heroTag: null,
+                        elevation: 2,
+                        backgroundColor: Theme.of(context).colorScheme.surface,
+                        foregroundColor:
+                            Theme.of(context).colorScheme.onSurfaceVariant,
                         tooltip: 'Xuống mới nhất',
                         onPressed: _toBottom,
-                        child: const Icon(Icons.keyboard_arrow_down))
+                        child: const Icon(Icons.keyboard_arrow_down, size: 28))
                     : const SizedBox.shrink(),
               ),
             ),
           ]);
+          });
         },
       );
 
-  Widget _row(List<List<Item>> groups, int i) {
+  /// Hai tin liền nhau, cùng người gửi, cách nhau dưới 15 phút thì dính nhau.
+  bool _joined(List<Item> older, List<Item> newer) =>
+      older.first.sender == newer.first.sender &&
+      formatDay(older.first.createdAt) == formatDay(newer.first.createdAt) &&
+      newer.first.createdAt.difference(older.last.createdAt).inMinutes < 15;
+
+  Widget _row(List<List<Item>> groups, int i,
+      {required bool left, required double maxWidth}) {
     final group = groups[i];
     final day = formatDay(group.first.createdAt);
     final newDay = i == groups.length - 1 ||
         formatDay(groups[i + 1].first.createdAt) != day;
+    final incoming = group.any((item) => item.sender != null);
     return Column(
       key: ValueKey(group.first.id),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (newDay)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(day,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelMedium),
+          Align(
+            alignment: left ? Alignment.centerLeft : Alignment.center,
+            child: SizedBox(
+              width: left ? maxWidth + 16 : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                child: Center(
+                    child: ServicePill(
+                        formatDayLong(group.first.createdAt))),
+              ),
+            ),
           ),
         ItemBubble(
           group: group,
@@ -669,6 +968,12 @@ class ChatViewState extends State<ChatView> {
           on: _callbacks,
           selected: _selected,
           selecting: _selected.isNotEmpty,
+          maxWidth: maxWidth,
+          shape: (
+            left: left || incoming,
+            joinTop: i < groups.length - 1 && _joined(groups[i + 1], group),
+            joinBottom: i > 0 && _joined(group, groups[i - 1]),
+          ),
           highlighted: group.any((i) => i.id == _highlight),
         ),
       ],

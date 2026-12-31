@@ -16,6 +16,7 @@ import 'prefs.dart';
 import 'ui/home_page.dart';
 import 'ui/lock_gate.dart';
 import 'ui/sign_in_page.dart';
+import 'ui/telegram_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,20 +30,14 @@ class SuperNoteApp extends StatelessWidget {
   const SuperNoteApp({super.key, this.home});
   final Widget? home;
 
-  static ThemeData _theme(Brightness brightness) => ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-            seedColor: Prefs.accents[Prefs.instance.accentIndex],
-            brightness: brightness),
-      );
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Prefs.instance,
         builder: (context, _) => MaterialApp(
           title: 'Super Note',
           debugShowCheckedModeBanner: false,
-          theme: _theme(Brightness.light),
-          darkTheme: _theme(Brightness.dark),
+          theme: telegramTheme(Brightness.light),
+          darkTheme: telegramTheme(Brightness.dark),
           themeMode: Prefs.instance.themeMode,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
