@@ -163,28 +163,49 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _loadLatest({bool force = false}) async {
     try {
-      // Một lượt gọi thường đủ cho các kênh hay dùng.
-      final recent = await widget.store.items(limit: 100);
-      final found = <String, Item?>{};
-      for (final item in recent.items) {
-        found.putIfAbsent(item.channelId, () => item);
-      }
       final ids = {for (final c in _channels ?? <Channel>[]) c.id};
-      final missing = ids.where((id) =>
-          !found.containsKey(id) && (force || !_latestChecked.contains(id)));
+      final found = <String, Item?>{};
+      Set<String> missing() => {
+            for (final id in ids)
+              if (!found.containsKey(id) &&
+                  (force || !_latestChecked.contains(id)))
+                id
+          };
+      void show() {
+        if (mounted) setState(() => _latest.addAll(found));
+      }
+
+      // Lần đầu còn nhiều kênh chưa biết: đọc trang lớn nhất, từ mới đến cũ,
+      // nhanh hơn nhiều so với hỏi từng kênh. Sau đó một trang nhỏ là đủ.
+      final many = missing().length > 20;
+      String? token;
+      var pages = 0;
+      do {
+        final page = await widget.store
+            .items(limit: many ? 1000 : 100, pageToken: token);
+        for (final item in page.items) {
+          found.putIfAbsent(item.channelId, () => item);
+        }
+        token = page.nextToken;
+        show();
+      } while (many && ++pages < 5 && token != null && missing().length > 20);
+      // Đã đọc hết mọi mục thì kênh còn lại chắc chắn trống.
+      if (token == null) {
+        for (final id in missing()) {
+          found[id] = null;
+        }
+      }
       // Chia nhỏ để hàng trăm kênh không vượt giới hạn tốc độ của Drive.
-      for (final group in missing.toList().slices(10)) {
+      for (final group in missing().toList().slices(10)) {
         await Future.wait([
           for (final id in group)
             widget.store.items(channelId: id, limit: 1).then(
                 (page) => found[id] = page.items.firstOrNull)
         ]);
+        show();
       }
-      if (!mounted) return;
-      setState(() {
-        _latest.addAll(found);
-        _latestChecked = ids;
-      });
+      _latestChecked = ids;
+      show();
     } on SignInRequired {
       widget.onExpired();
     } catch (_) {
@@ -1184,7 +1205,10 @@ class _HomePageState extends State<HomePage> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis)
         else
-          _preview(latest, selected: selected),
+          // Chưa tải xong thì để trống, không báo nhầm là chưa có gì.
+          latest == null && !_latest.containsKey(c.id)
+              ? const Text('')
+              : _preview(latest, selected: selected),
       ],
       onTap: _picked.isNotEmpty
           ? general
