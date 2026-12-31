@@ -408,6 +408,10 @@ class DriveStore implements NoteStore {
       _setProperties(item.id, {_pinned: pinned ? '1' : null});
 
   @override
+  Future<Item> setReplyTo(Item item, String? replyTo) =>
+      _setProperties(item.id, {_reply: replyTo});
+
+  @override
   Future<Item> setTags(Item item, Set<String> tags) =>
       _setProperties(item.id, {
         for (final t in item.tags.difference(tags)) _key(_tagPrefix, t): null,

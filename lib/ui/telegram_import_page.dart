@@ -62,6 +62,7 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
   Future<void> _run(TelegramImport job) async {
     setState(() => TelegramImport.current = job);
     await job.run();
+    if (job.finished && job.failed == 0) await job.verify();
     if (job.error is SignInRequired && mounted) {
       Navigator.of(context).popUntil((r) => r.isFirst);
       widget.onExpired();
@@ -167,7 +168,9 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
   Widget _progress(TelegramImport job) =>
       ListView(padding: const EdgeInsets.all(24), children: [
         Text(
-            job.finished
+            job.checking
+                ? 'Đang đối chiếu: ${job.chatName}'
+                : job.finished
                 ? 'Đã nhập xong'
                 : job.running
                     ? 'Đang nhập: ${job.chatName}'
@@ -175,10 +178,19 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
             style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 16),
         LinearProgressIndicator(
-            value: job.total == 0 ? 1 : (job.done + job.failed) / job.total),
+            value: job.total == 0
+                ? 1
+                : (job.checking ? job.checked : job.done + job.failed) /
+                    job.total),
         const SizedBox(height: 8),
         Text('${job.done} / ${job.total} tin'
             '${job.failed == 0 ? '' : ', ${job.failed} tin lỗi'}'),
+        if (job.checking)
+          Text('Đã so ${job.checked} tin trên Drive với bản export.'),
+        if (job.problems case final found?)
+          Text(found.isEmpty
+              ? 'Đã đối chiếu ${job.checked} tin với Drive: khớp hoàn toàn.'
+              : 'Đối chiếu ${job.checked} tin: ${found.length} chỗ khác bản export.'),
         if (job.running)
           const Padding(
             padding: EdgeInsets.only(top: 8),
@@ -193,7 +205,9 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
           ),
         const SizedBox(height: 16),
         Wrap(spacing: 12, children: [
-          if (job.running)
+          if (job.checking)
+            const SizedBox.shrink()
+          else if (job.running)
             OutlinedButton(
                 onPressed: job.stopping ? null : job.stop,
                 child: Text(job.stopping ? 'Đang dừng…' : 'Tạm dừng'))
@@ -201,7 +215,10 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
             if (!job.finished || job.failed > 0)
               FilledButton(
                   onPressed: () => _run(job),
-                  child: Text(job.finished ? 'Thử lại tin lỗi' : 'Tiếp tục')),
+                  child: Text(job.finished ? 'Thử lại tin lỗi' : 'Tiếp tục'))
+            else
+              FilledButton(
+                  onPressed: job.verify, child: const Text('Đối chiếu lại')),
             OutlinedButton(
                 onPressed: () => setState(() {
                       TelegramImport.current = null;
@@ -210,6 +227,10 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
                 child: const Text('Chọn bản export khác')),
           ],
         ]),
+        if (job.problems?.isNotEmpty ?? false) ...[
+          const SizedBox(height: 16),
+          SelectableText(job.problems!.take(200).join('\n')),
+        ],
         if (job.failures.isNotEmpty) ...[
           const SizedBox(height: 16),
           SelectableText(job.failures.join('\n')),

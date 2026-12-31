@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crypto/crypto.dart' show md5;
 import 'package:flutter/foundation.dart';
 import 'package:googleapis/drive/v3.dart' show DetailedApiRequestError;
 import 'package:http/http.dart' show ClientException;
@@ -407,6 +408,7 @@ class TelegramImport extends ChangeNotifier {
     error = null;
     done = failed = _failedInRow = 0;
     failures.clear();
+    problems = null;
     notifyListeners();
     try {
       final channels = {
@@ -440,6 +442,141 @@ class TelegramImport extends ChangeNotifier {
     }
   }
 
+  /// Số tin đã đối chiếu, và những chỗ Drive khác bản export; null nếu chưa
+  /// đối chiếu xong.
+  int checked = 0;
+  bool checking = false;
+  List<String>? problems;
+
+  /// Đọc lại mọi thứ từ kho và so từng tin với bản export, kể cả mã MD5 của
+  /// từng file.
+  Future<void> verify() async {
+    if (running || checking) return;
+    checking = true;
+    checked = 0;
+    problems = null;
+    error = null;
+    notifyListeners();
+    final found = <String>[];
+    try {
+      final channels = <String, List<Channel>>{};
+      for (final c in await _retry(store.channels)) {
+        if (c.importId != null) (channels[c.importId!] ??= []).add(c);
+      }
+      Channel? channel(String importId, String name, String? emoji) {
+        final list = channels[importId] ?? const [];
+        if (list.length != 1) {
+          found.add('$name: có ${list.length} kênh trên Drive');
+        }
+        final c = list.firstOrNull;
+        if (c != null &&
+            (c.name != name || emoji != null && c.emoji != emoji)) {
+          found.add('$name: trên Drive là ${c.emoji} ${c.name}');
+        }
+        return c;
+      }
+
+      for (final chat in chats) {
+        chatName = chat.name;
+        notifyListeners();
+        final main = channel(chat.importId, chat.name, chat.emoji);
+        final places = <int?, String?>{null: main?.id};
+        for (final MapEntry(key: id, value: name) in chat.topics.entries) {
+          final topic = channel(
+              '${chat.importId}/$id', name, chat.topicEmojis[id]);
+          if (topic != null && topic.parentId != main?.id) {
+            found.add('${chat.name}: chủ đề $name nằm sai nhóm');
+          }
+          places[id] = topic?.id;
+        }
+        final items = <String, List<Item>>{};
+        for (final id in places.values.nonNulls) {
+          String? token;
+          do {
+            final page = await _retry(() =>
+                store.items(channelId: id, pageToken: token, limit: 1000));
+            for (final item in page.items) {
+              final key = item.importId?.replaceFirst('@', '');
+              if (key != null) (items[key] ??= []).add(item);
+            }
+            token = page.nextToken;
+          } while (token != null);
+        }
+        final hashes = await compute(_hashFiles, [
+          for (final m in chat.messages)
+            if (m.file != null) m.file!
+        ]);
+        for (final m in chat.messages) {
+          final same = items['${chat.id}/${m.id}'] ?? const [];
+          final wrong = same.length != 1
+              ? ['có ${same.length} bản trên Drive']
+              : _differences(
+                  m,
+                  same.single,
+                  places[m.topic],
+                  m.file == null
+                      ? '${md5.convert(utf8.encode(m.text))}'
+                      : hashes[m.file]!,
+                  m.replyTo == null
+                      ? null
+                      : items['${chat.id}/${m.replyTo}']?.firstOrNull?.id);
+          if (wrong.isNotEmpty) {
+            found.add('${chat.name}, tin ${m.id}: ${wrong.join(', ')}');
+          }
+          checked++;
+        }
+        notifyListeners();
+      }
+      problems = found;
+    } catch (e) {
+      error = e;
+    } finally {
+      checking = false;
+      notifyListeners();
+    }
+  }
+
+  static Map<String, String> _hashFiles(List<String> paths) => {
+        for (final path in paths) path: _hashFile(path),
+      };
+
+  static String _hashFile(String path) {
+    late String result;
+    final input = md5.startChunkedConversion(
+        ChunkedConversionSink.withCallback((d) => result = '${d.single}'));
+    final file = File(path).openSync();
+    try {
+      for (;;) {
+        final bytes = file.readSync(1 << 20);
+        if (bytes.isEmpty) break;
+        input.add(bytes);
+      }
+    } finally {
+      file.closeSync();
+    }
+    input.close();
+    return result;
+  }
+
+  static List<String> _differences(TgMessage m, Item item, String? channelId,
+          String hash, String? replyTo) =>
+      [
+        if (item.channelId != channelId) 'sai kênh hoặc chủ đề',
+        if (item.truncated
+            ? !m.text.startsWith(item.text)
+            : item.text != m.text)
+          'khác nội dung',
+        if (!item.createdAt.isAtSameMomentAs(m.at)) 'khác giờ gửi',
+        if (m.file != null && item.name != m.fileName) 'khác tên file',
+        if (m.file != null && item.size != m.size) 'khác dung lượng',
+        if (item.hash != null && item.hash != hash) 'khác dữ liệu',
+        if (item.replyTo != replyTo) 'sai tin được trả lời',
+        if (item.albumId != m.album) 'sai album',
+        if (item.pinned != m.pinned) 'khác ghim',
+        if (!item.tags.containsAll(m.reactions)) 'thiếu cảm xúc',
+        if ((item.sender != null) != m.incoming) 'sai người gửi',
+      ];
+
   Future<void> _chat(
       TgChat chat, String channelId, Map<int, String> topics) async {
     final ids = <String, Future<String?>>{};
@@ -465,10 +602,17 @@ class TelegramImport extends ChangeNotifier {
       if (_stop || error != null) break;
       final key = '${chat.id}/${message.id}';
       if (ids.containsKey(key)) {
+        // Lần trước dở dang thì tin đã có vẫn có thể thiếu cảm xúc hay trả lời.
         final item = existing[key];
         if (item != null && !item.tags.containsAll(message.reactions)) {
           await _retry(() =>
               store.setTags(item, {...item.tags, ...message.reactions}));
+        }
+        final to = message.replyTo == null
+            ? null
+            : await ids['${chat.id}/${message.replyTo}'];
+        if (item != null && to != null && item.replyTo != to) {
+          await _retry(() => store.setReplyTo(item, to));
         }
         done++;
         continue;

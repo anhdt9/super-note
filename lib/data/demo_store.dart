@@ -114,6 +114,7 @@ class DemoStore implements NoteStore {
           String? text,
           String? channelId,
           bool? pinned,
+          String? Function()? replyTo,
           Set<String>? tags}) =>
       _items[item.id] = Item(
         id: item.id,
@@ -126,7 +127,7 @@ class DemoStore implements NoteStore {
         createdAt: item.createdAt,
         mimeType: item.mimeType,
         size: item.size,
-        replyTo: item.replyTo,
+        replyTo: replyTo == null ? item.replyTo : replyTo(),
         albumId: item.albumId,
         duration: item.duration,
         importId: item.importId,
@@ -250,6 +251,10 @@ class DemoStore implements NoteStore {
   @override
   Future<Item> setPinned(Item item, bool pinned) async =>
       _replace(item, pinned: pinned);
+
+  @override
+  Future<Item> setReplyTo(Item item, String? replyTo) async =>
+      _replace(item, replyTo: () => replyTo);
 
   @override
   Future<Item> setTags(Item item, Set<String> tags) async =>

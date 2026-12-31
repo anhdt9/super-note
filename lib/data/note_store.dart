@@ -73,6 +73,7 @@ abstract class NoteStore {
   Future<Item> move(Item item, String channelId);
   Future<Item> setPinned(Item item, bool pinned);
   Future<Item> setTags(Item item, Set<String> tags);
+  Future<Item> setReplyTo(Item item, String? replyTo);
 
   /// Chuyển tiếp: tạo bản sao ở kênh khác, không kèm ghim và trả lời.
   Future<Item> copyTo(Item item, String channelId, {String? albumId});

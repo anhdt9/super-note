@@ -159,6 +159,31 @@ void main() {
     expect(items.singleWhere((i) => i.body == 'chào').tags, {'❤️'});
   });
 
+  test('đối chiếu: khớp sau khi nhập, thấy tin mất, sửa và nằm sai chỗ', () async {
+    final chats = parseTelegramExport(export, '.');
+    final store = DemoStore(seed: false);
+    final job = TelegramImport(store, chats.sublist(1));
+    await job.run();
+    await job.verify();
+    expect(job.error, isNull);
+    expect(job.problems, isEmpty);
+    expect(job.checked, job.total);
+
+    final lan = (await store.channels()).singleWhere((c) => c.name == 'Lan');
+    final items = (await store.items(channelId: lan.id)).items;
+    await store.setPinned(items.first, true);
+    final group = (await store.channels()).singleWhere((c) => c.name == 'Nhật ký');
+    final reply = (await store.items(channelId: group.id)).items.singleWhere((i) => i.replyTo != null);
+    await store.setReplyTo(reply, null);
+    await store.delete(items.last.id);
+    await job.verify();
+    expect(job.problems, hasLength(3));
+    expect(job.problems!.join(), allOf(contains('khác ghim'), contains('có 0 bản'), contains('sai tin được trả lời')));
+    await job.run();
+    await job.verify();
+    expect(job.problems, hasLength(1)); // tin mất và trả lời đã được bù
+  });
+
   test('phần chung có tên riêng, chủ đề thiếu tin tạo', () {
     final chat = parseTelegramExport({
       'type': 'private_supergroup', 'id': 5, 'name': 'Nhóm',
