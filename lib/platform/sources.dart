@@ -1,0 +1,56 @@
+import 'package:flutter/foundation.dart';
+import 'package:file_selector/file_selector.dart' as selector;
+import 'package:image_picker/image_picker.dart';
+import 'package:mime/mime.dart';
+import 'package:pasteboard/pasteboard.dart';
+
+import '../data/note_store.dart';
+
+Future<List<UploadSource>> pickFiles() async =>
+    toSources(await selector.openFiles());
+
+Future<List<UploadSource>> pickMedia() async =>
+    toSources(await ImagePicker().pickMultipleMedia());
+
+Future<List<UploadSource>> toSources(List<XFile> files) async => [
+      for (final file in files)
+        UploadSource(
+          name: file.name,
+          size: await file.length(),
+          mimeType: _mime(file),
+          open: () => readInChunks(file),
+        ),
+    ];
+
+String _mime(XFile file) {
+  final given = file.mimeType;
+  if (given != null && given.contains('/')) return given;
+  return lookupMimeType(file.name) ?? 'application/octet-stream';
+}
+
+/// Đọc từng khúc để file lớn không nằm trọn trong bộ nhớ, kể cả trên web.
+Stream<List<int>> readInChunks(XFile file) async* {
+  const step = 4 * 1024 * 1024;
+  final length = await file.length();
+  for (var start = 0; start < length; start += step) {
+    final end = start + step < length ? start + step : length;
+    yield* file.openRead(start, end);
+  }
+}
+
+/// Ảnh hoặc file đang nằm trong bộ nhớ tạm; rỗng nếu chỉ có chữ.
+Future<List<UploadSource>> clipboardSources() async {
+  final paths = kIsWeb ? const <String>[] : await Pasteboard.files();
+  if (paths.isNotEmpty) return toSources([for (final p in paths) XFile(p)]);
+  final image = await Pasteboard.image;
+  if (image == null || image.isEmpty) return const [];
+  final time = DateTime.now().toIso8601String().substring(0, 19);
+  return [
+    UploadSource(
+      name: 'Anh dan ${time.replaceAll('T', ' ').replaceAll(':', '-')}.png',
+      size: image.length,
+      mimeType: 'image/png',
+      open: () => Stream.value(image),
+    )
+  ];
+}

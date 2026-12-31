@@ -1,0 +1,52 @@
+name: super_note
+description: "Super Note"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  cross_file: ^0.3.5+5
+  crypto: ^3.0.8
+  desktop_drop: ^0.8.4
+  ffi: ^2.2.0
+  file_selector: ^1.1.0
+  flutter:
+    sdk: flutter
+  flutter_secure_storage: ^11.2.0
+  flutter_web_auth_2: ^6.1.0
+  google_identity_services_web: ^0.3.3+1
+  googleapis: ^19.0.0
+  http: ^1.7.0
+  image_picker: ^1.2.4
+  intl: ^0.20.3
+  material_ui: ^1.1.0
+  media_kit: ^1.2.6
+  media_kit_libs_video: ^1.0.7
+  media_kit_video: ^2.0.1
+  mime: ^2.1.0
+  open_filex: ^5.0.0
+  pasteboard: ^0.6.2
+  path: ^1.9.1
+  path_provider: ^2.1.7
+  record: ^7.2.0
+  scrollable_positioned_list: ^0.3.8
+  share_plus: ^13.3.1
+  shared_preferences: ^2.5.6
+  url_launcher: ^6.3.3
+  web: ^1.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_secure_storage_windows: any
+
+flutter:
+  uses-material-design: true
+
+dependency_overrides:
+  flutter_secure_storage_windows:
+    path: packages/flutter_secure_storage_windows
+
