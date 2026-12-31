@@ -114,4 +114,5 @@ abstract final class AppIcons {
       IconData(0xe642, fontFamily: _fill);
   static const chatCircleFill =
       IconData(0xe168, fontFamily: _fill);
+  static const robotFill = IconData(0xe762, fontFamily: _fill);
 }

@@ -42,6 +42,12 @@ class Prefs extends ChangeNotifier {
       ? _data.remove('draft.$channelId')
       : _data.setString('draft.$channelId', text);
 
+  /// Tin Telegram mà bot không lấy được.
+  List<String> get telegramSkipped =>
+      _data.getStringList('telegramSkipped') ?? const [];
+  void setTelegramSkipped(List<String> lines) =>
+      _data.setStringList('telegramSkipped', lines);
+
   // Mã PIN chỉ che màn hình trên máy này; dữ liệu vẫn do Google bảo vệ.
   bool get hasPin => _data.containsKey('pin');
 
@@ -64,7 +70,11 @@ class Prefs extends ChangeNotifier {
   /// Gọi khi đăng xuất: bỏ mã PIN và các bản nháp.
   Future<void> clearPrivate() async {
     for (final key in _data.getKeys().toList()) {
-      if (key == 'pin' || key.startsWith('draft.')) await _data.remove(key);
+      if (key == 'pin' ||
+          key == 'telegramSkipped' ||
+          key.startsWith('draft.')) {
+        await _data.remove(key);
+      }
     }
     notifyListeners();
   }

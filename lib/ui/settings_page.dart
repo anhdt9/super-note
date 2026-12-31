@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../data/note_store.dart';
+import '../data/telegram_sync.dart';
 import '../platform/file_actions.dart';
 import '../prefs.dart';
 import 'app_icons.dart';
 import 'lock_gate.dart';
 import 'telegram_import_page.dart';
+import 'telegram_sync_page.dart';
 import 'telegram_theme.dart';
 import 'tg_widgets.dart';
 
@@ -18,7 +20,9 @@ class SettingsPage extends StatefulWidget {
       required this.store,
       required this.account,
       required this.onExpired,
-      required this.onSignOut});
+      required this.onSignOut,
+      this.sync});
+  final TelegramSync? sync;
   final NoteStore store;
   final VoidCallback onExpired;
   final String account;
@@ -177,6 +181,24 @@ class _SettingsPageState extends State<SettingsPage> {
                                 onExpired: widget.onExpired))),
                   ),
               ]),
+              if (widget.sync case final sync?)
+                _card(null, [
+                  ListenableBuilder(
+                    listenable: sync,
+                    builder: (context, _) => ListTile(
+                      leading: _icon(AppIcons.robotFill, 0xFF35A7B8),
+                      title: const Text('Tự nhận tin từ Telegram'),
+                      subtitle: Text(!sync.connected
+                          ? 'Bot tự lưu tin mới của nhóm vào Drive'
+                          : sync.error ??
+                              (sync.running ? 'Đang nhận tin mới' : 'Đã dừng')),
+                      onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                              builder: (_) => TelegramSyncPage(sync: sync))),
+                    ),
+                  ),
+                ]),
               _card('Giao diện', [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),

@@ -221,7 +221,7 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me,
     // Giữ đúng thứ tự cho các tin gửi trong cùng một giây.
     inSecond = seconds == lastSecond ? (inSecond + 1).clamp(0, 999) : 0;
     lastSecond = seconds;
-    messages.add(_parseMessage(
+    messages.add(parseTelegramMessage(
       m,
       folder,
       at: DateTime.fromMillisecondsSinceEpoch(seconds * 1000 + inSecond),
@@ -255,11 +255,12 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me,
       topicEmojis);
 }
 
-TgMessage _parseMessage(Map<String, dynamic> m, String folder,
+TgMessage parseTelegramMessage(Map<String, dynamic> m, String folder,
     {required DateTime at,
     String? sender,
     String? album,
     int? topic,
+    bool allowEmpty = false,
     required bool pinned}) {
   final media = m['media_type'] as String?;
   final reference = (m['photo'] ?? m['file']) as String?;
@@ -288,7 +289,7 @@ TgMessage _parseMessage(Map<String, dynamic> m, String folder,
     if (sender != null) '**$sender**',
     if (m['forwarded_from'] != null) '↪ Chuyển tiếp từ ${m['forwarded_from']}',
   ];
-  final body = _text(m['text_entities'] ?? m['text']);
+  final body = telegramText(m['text_entities'] ?? m['text']);
   final details = <String>[
     if (body.isNotEmpty) body,
     if (m['location_information'] case final Map l)
@@ -303,14 +304,14 @@ TgMessage _parseMessage(Map<String, dynamic> m, String folder,
         c['last_name']
       ].where((s) => s != null && s != '').join(' ')}\n${c['phone_number'] ?? ''}',
     if (m['poll'] case final Map poll)
-      '📊 ${_text(poll['question'])}\n${[
+      '📊 ${telegramText(poll['question'])}\n${[
         for (final a in (poll['answers'] as List? ?? const []).cast<Map>())
-          '• ${_text(a['text'])} (${a['voters'] ?? 0})'
+          '• ${telegramText(a['text'])} (${a['voters'] ?? 0})'
       ].join('\n')}',
   ];
   if (reference != null && path == null) {
     details.add('⚠️ Bản export không kèm tệp${fileName == null ? '' : ': $fileName'}');
-  } else if (reference == null && details.isEmpty) {
+  } else if (reference == null && details.isEmpty && !allowEmpty) {
     details.add('⚠️ Loại tin nhắn này chưa nhập được');
   }
 
@@ -352,7 +353,7 @@ TgMessage _parseMessage(Map<String, dynamic> m, String folder,
 }
 
 /// Chữ của Telegram là chuỗi, hoặc danh sách đoạn có định dạng.
-String _text(Object? value) {
+String telegramText(Object? value) {
   if (value is String) return value;
   if (value is! List) return '';
   return value.map((part) {
@@ -709,20 +710,6 @@ class TelegramImport extends ChangeNotifier {
           e.status == 403 &&
           _reasons(e).any((r) => r.contains('storageQuota'));
 
-  static Iterable<String> _reasons(DetailedApiRequestError e) =>
-      e.errors.map((d) => d.reason ?? '');
-
-  static bool _isTemporary(Object e) =>
-      e is SocketException ||
-      e is ClientException ||
-      e is TimeoutException ||
-      e is HttpException ||
-      e is DetailedApiRequestError &&
-          (e.status == 429 ||
-              (e.status ?? 0) >= 500 ||
-              e.status == 403 &&
-                  _reasons(e).any((r) => r.toLowerCase().contains('ratelimit')));
-
   /// Khoảng nghỉ đầu tiên khi bị chặn vì gửi quá nhanh; mỗi lần sau gấp đôi.
   @visibleForTesting
   static Duration firstPause = const Duration(seconds: 1);
@@ -738,10 +725,25 @@ class TelegramImport extends ChangeNotifier {
         }
         return await action();
       } catch (e) {
-        if (_stop || attempt >= 6 || !_isTemporary(e)) rethrow;
+        if (_stop || attempt >= 6 || !isTemporaryError(e)) rethrow;
         await Future<void>.delayed(pause);
         pause *= 2;
       }
     }
   }
 }
+
+Iterable<String> _reasons(DetailedApiRequestError e) =>
+    e.errors.map((d) => d.reason ?? '');
+
+/// Lỗi mạng hoặc bị giới hạn tốc độ: thử lại sau thì được.
+bool isTemporaryError(Object e) =>
+    e is SocketException ||
+    e is ClientException ||
+    e is TimeoutException ||
+    e is HttpException ||
+    e is DetailedApiRequestError &&
+        (e.status == 429 ||
+            (e.status ?? 0) >= 500 ||
+            e.status == 403 &&
+                _reasons(e).any((r) => r.toLowerCase().contains('ratelimit')));

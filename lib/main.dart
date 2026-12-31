@@ -6,10 +6,12 @@ import 'auth/create_auth.dart';
 import 'auth/google_auth.dart';
 import 'auth/session.dart';
 import 'config.dart';
+import 'data/bot_token_store.dart';
 import 'data/demo_store.dart';
 import 'data/drive_store.dart';
 import 'data/note_store.dart';
 import 'data/telegram_import.dart';
+import 'data/telegram_sync.dart';
 import 'platform/audio_player.dart';
 import 'platform/file_actions.dart';
 import 'prefs.dart';
@@ -64,6 +66,9 @@ class _GateState extends State<Gate> {
   late final NoteStore _store;
   NoteStore? _demo;
 
+  /// Chỉ máy tính mới nhận tin: một bot chỉ cho một nơi lấy tin cùng lúc.
+  TelegramSync? _sync;
+
   @override
   void initState() {
     super.initState();
@@ -73,13 +78,34 @@ class _GateState extends State<Gate> {
     _store = store;
     final session = Session(auth: auth, fetchEmail: store.email)..start();
     _session = session;
+    if (!kIsWeb &&
+        const {TargetPlatform.windows, TargetPlatform.macOS}
+            .contains(defaultTargetPlatform)) {
+      _sync = TelegramSync(store, const BotTokenStore(),
+          skipped: Prefs.instance.telegramSkipped,
+          onSkipped: Prefs.instance.setTelegramSkipped);
+      session.addListener(_resumeSync);
+      _resumeSync();
+    }
     LockGate.onForgot = () => _signOut(session);
+  }
+
+  void _resumeSync() {
+    if (_session?.status == SessionStatus.signedIn) _sync?.resume();
+  }
+
+  @override
+  void dispose() {
+    _session?.removeListener(_resumeSync);
+    _sync?.dispose();
+    super.dispose();
   }
 
   Future<void> _signOut(Session session) async {
     AudioController.instance.stop();
     TelegramImport.current?.stop();
     TelegramImport.current = null;
+    await _sync?.disconnect();
     await session.signOut();
     await Prefs.instance.clearPrivate();
     await clearLocalFiles();
@@ -110,6 +136,7 @@ class _GateState extends State<Gate> {
             HomePage(
               key: const ValueKey('home'),
               store: _store,
+              sync: _sync,
               account: AppConfig.ownerEmail,
               onExpired: session.markExpired,
               onSignOut: () => _signOut(session),

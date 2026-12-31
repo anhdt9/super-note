@@ -8,6 +8,7 @@ import '../data/feed.dart';
 import '../data/models.dart';
 import '../data/note_store.dart';
 import '../data/telegram_import.dart';
+import '../data/telegram_sync.dart';
 import '../data/uploads.dart';
 import '../platform/share_in.dart';
 import '../prefs.dart';
@@ -30,7 +31,10 @@ class HomePage extends StatefulWidget {
     required this.account,
     required this.onExpired,
     required this.onSignOut,
+    this.sync,
   });
+
+  final TelegramSync? sync;
 
   final NoteStore store;
   final String account;
@@ -94,11 +98,23 @@ class _HomePageState extends State<HomePage> {
       _takeShared();
     });
     _load().then((_) => _takeShared());
+    _syncSubs = [
+      ?widget.sync?.items.listen((item) {
+        if (!_uploaded.isClosed) _uploaded.add(item);
+        _onActivity(item);
+      }),
+      ?widget.sync?.channelsChanged.listen((_) => _load()),
+    ];
   }
+
+  late final List<StreamSubscription<void>> _syncSubs;
 
   @override
   void dispose() {
     _lifecycle.dispose();
+    for (final sub in _syncSubs) {
+      sub.cancel();
+    }
     _debounce?.cancel();
     _results?.dispose();
     _search.dispose();
@@ -499,6 +515,7 @@ class _HomePageState extends State<HomePage> {
   Widget _settings() => SettingsPage(
       store: widget.store,
       account: widget.account,
+      sync: widget.sync,
       onExpired: widget.onExpired,
       onSignOut: _signOut);
 
