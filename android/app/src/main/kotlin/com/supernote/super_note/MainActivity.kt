@@ -1,5 +1,6 @@
 package com.supernote.super_note
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -11,9 +12,10 @@ import java.io.File
 import java.util.UUID
 import kotlin.concurrent.thread
 
-/** Nhận nội dung từ nút Chia sẻ của app khác và chuyển cho Flutter. */
+/** Nhận nội dung chia sẻ từ app khác và chọn file, giữ nguyên tên gốc. */
 class MainActivity : FlutterActivity() {
     private var pending: Intent? = null
+    private var picking: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -21,19 +23,52 @@ class MainActivity : FlutterActivity() {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) remember(intent)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "super_note/share")
             .setMethodCallHandler { call, result ->
+                if (call.method == "pick") return@setMethodCallHandler pick(call.arguments(), result)
                 if (call.method != "take") return@setMethodCallHandler result.notImplemented()
                 val shared = pending ?: return@setMethodCallHandler result.success(null)
                 pending = null
-                thread {
-                    val data = runCatching { read(shared) }
-                    runOnUiThread {
-                        data.fold(
-                            { result.success(it) },
-                            { result.error("share", it.message, null) },
-                        )
-                    }
-                }
+                answer(result) { read(shared) }
             }
+    }
+
+    private fun answer(result: MethodChannel.Result, work: () -> Any?) {
+        thread {
+            val data = runCatching(work)
+            runOnUiThread {
+                data.fold({ result.success(it) }, { result.error("file", it.message, null) })
+            }
+        }
+    }
+
+    /** Bộ chọn ảnh của Android đổi tên file thành dãy số, nên dùng bộ chọn tài liệu. */
+    private fun pick(types: List<String>?, result: MethodChannel.Result) {
+        picking?.success(emptyList<Any>())
+        picking = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        if (!types.isNullOrEmpty()) intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+        try {
+            startActivityForResult(intent, PICK)
+        } catch (e: ActivityNotFoundException) {
+            picking = null
+            result.error("file", "Máy không có ứng dụng chọn tệp", null)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != PICK) return super.onActivityResult(requestCode, resultCode, data)
+        val result = picking ?: return
+        picking = null
+        val clip = data?.clipData
+        val uris = when {
+            resultCode != RESULT_OK -> emptyList()
+            clip != null -> (0 until clip.itemCount).map { clip.getItemAt(it).uri }
+            else -> listOfNotNull(data?.data)
+        }
+        answer(result) { uris.map(::copy) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -72,5 +107,9 @@ class MainActivity : FlutterActivity() {
             target.outputStream().use { input.copyTo(it) }
         }
         return mapOf("path" to target.path, "name" to name, "mime" to contentResolver.getType(uri))
+    }
+
+    private companion object {
+        const val PICK = 7301
     }
 }
