@@ -23,14 +23,18 @@ void main() {
       }
       final q = r.url.queryParameters['q']!;
       if (q.contains("value='root'")) return json({'files': []});
-      expect(q, contains("'root' in parents"));
+      expect(q, contains("value='channel'"));
       return json({
         'files': [
-          {'id': 'c1', 'name': 'Nhà', 'properties': {'emoji': '🏠'}}
+          {'id': 'c1', 'name': 'Nhà', 'parents': ['root'], 'properties': {'emoji': '🏠'}},
+          {'id': 't1', 'name': 'Bếp', 'parents': ['c1']},
+          {'id': 'x', 'name': 'Lạc', 'parents': ['khac']},
         ]
       });
     }));
-    expect((await store.channels()).single.emoji, '🏠');
+    final channels = await store.channels();
+    expect(channels.first.emoji, '🏠');
+    expect(channels.map((c) => c.parentId), [null, 'c1', null]);
     await store.channels();
     expect(created, 1);
   });

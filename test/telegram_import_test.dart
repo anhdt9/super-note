@@ -45,6 +45,16 @@ final export = {
           msg(2, 20, {'text': 'ừ'}),
         ],
       },
+      {
+        'type': 'private_supergroup', 'id': 9, 'name': 'Nhóm',
+        'messages': [
+          {'id': 1, 'type': 'service', 'date': '2020-01-01T00:00:00', 'action': 'topic_created', 'title': 'Cũ'},
+          {'id': 2, 'type': 'service', 'date': '2020-01-01T00:00:00', 'action': 'topic_edit', 'new_title': 'Nhật ký', 'reply_to_message_id': 1},
+          msg(3, 100, {'text': 'trong chủ đề', 'reply_to_message_id': 1, 'from': 'Nhóm', 'from_id': 'channel9'}),
+          msg(4, 200, {'text': 'trả lời tiếp', 'reply_to_message_id': 3}),
+          msg(5, 300, {'text': 'phần chung'}),
+        ],
+      },
       {'type': 'personal_chat', 'id': 3, 'name': 'Trống', 'messages': <Object>[]},
     ]
   }
@@ -81,7 +91,7 @@ void main() {
 
   test('đọc đúng chữ, media, album, ghim, người gửi', () async {
     final chats = await readTelegramExport(dir.path);
-    expect(chats.map((c) => c.name), ['Tin nhắn đã lưu', 'Lan']);
+    expect(chats.map((c) => c.name), ['Tin nhắn đã lưu', 'Lan', 'Nhóm']);
     final m = chats[0].messages;
     expect(m[0].text, '**Đậm** xem đây (https://a.b)');
     expect((m[0].pinned, m[1].pinned), (true, false));
@@ -101,10 +111,16 @@ void main() {
     final chats = await readTelegramExport(dir.path);
     final first = TelegramImport(store, chats);
     await first.run();
-    expect((first.error, first.done, first.failed, first.finished), (null, 10, 0, true));
+    expect((first.error, first.done, first.failed, first.finished), (null, 13, 0, true));
     await TelegramImport(store, chats).run();
     final channels = await store.channels();
-    expect(channels, hasLength(2));
+    expect(channels, hasLength(4));
+    final group = channels[2], topic = channels[3];
+    expect((group.topics, topic.name, topic.parentId), (true, 'Nhật ký', group.id));
+    final inTopic = (await store.items(channelId: topic.id)).items;
+    expect(inTopic.map((i) => i.text), ['trả lời tiếp', 'trong chủ đề']);
+    expect((inTopic[0].replyTo, inTopic[1].replyTo), (inTopic[1].id, null));
+    expect((await store.items(channelId: group.id)).items.single.text, 'phần chung');
     final items = (await store.items(channelId: channels[0].id)).items.reversed.toList();
     expect(items, hasLength(8));
     expect(items[0].pinned, isTrue);

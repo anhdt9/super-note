@@ -44,6 +44,9 @@ class _HomePageState extends State<HomePage> {
   String? _folder;
   bool _showArchived = false;
 
+  /// Kênh đang xem danh sách chủ đề; null là danh sách kênh.
+  String? _groupId;
+
   /// Mục mới nhất của mỗi kênh, để xem trước và sắp xếp.
   final _latest = <String, Item?>{};
   Set<String> _latestChecked = const {};
@@ -98,6 +101,7 @@ class _HomePageState extends State<HomePage> {
         _channels = channels;
         _error = null;
         if (!channels.any((c) => c.id == _selectedId)) _selectedId = null;
+        if (!channels.any((c) => c.id == _groupId)) _groupId = null;
         if (!_folders.contains(_folder)) _folder = null;
       });
       unawaited(_loadLatest());
@@ -111,8 +115,30 @@ class _HomePageState extends State<HomePage> {
   Set<String> get _folders =>
       {for (final c in _channels ?? <Channel>[]) ...c.folders};
 
+  List<Channel> _topicsOf(Channel c) =>
+      [for (final t in _channels ?? <Channel>[]) if (t.parentId == c.id) t];
+
+  bool _isGroup(Channel c) => c.topics || _topicsOf(c).isNotEmpty;
+
+  /// Mục mới nhất của kênh, tính cả các chủ đề bên trong.
+  Item? _latestOf(Channel c) {
+    Item? newest = _latest[c.id];
+    for (final t in _topicsOf(c)) {
+      final item = _latest[t.id];
+      if (item == null) continue;
+      if (newest == null || item.createdAt.isAfter(newest.createdAt)) {
+        newest = item;
+      }
+    }
+    return newest;
+  }
+
   List<Channel> _sorted(Iterable<Channel> channels) {
-    DateTime last(Channel c) => _latest[c.id]?.createdAt ?? DateTime(1970);
+    final times = {
+      for (final c in channels)
+        c.id: _latestOf(c)?.createdAt ?? DateTime(1970)
+    };
+    DateTime last(Channel c) => times[c.id]!;
     return channels.toList()
       ..sort((a, b) {
         if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
@@ -200,6 +226,11 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _selectedId = id;
       _jumpTo = jumpTo;
+      final parent = _channels
+          ?.where((c) => c.id == id)
+          .firstOrNull
+          ?.parentId;
+      if (parent != null) _groupId = parent;
     });
   }
 
@@ -223,11 +254,14 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _create() async {
-    final value = await showChannelDialog(context);
+    final group = _groupId;
+    final value = await showChannelDialog(context,
+        noun: group == null ? 'kênh' : 'chủ đề');
     if (value == null || !mounted) return;
     await _actions.guard(context, () async {
       final channel =
-          await widget.store.createChannel(value.name, value.emoji);
+          await widget.store
+              .createChannel(value.name, value.emoji, parentId: group);
       if (!mounted) return;
       setState(() {
         _channels = [...?_channels, channel];
@@ -238,7 +272,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _edit(Channel channel) async {
-    final value = await showChannelDialog(context, channel);
+    final value = await showChannelDialog(context,
+        channel: channel, noun: channel.parentId == null ? 'kênh' : 'chủ đề');
     if (value == null || !mounted) return;
     await _update(channel.copyWith(name: value.name, emoji: value.emoji));
   }
@@ -268,7 +303,15 @@ class _HomePageState extends State<HomePage> {
             channel.pinned ? Icons.push_pin : Icons.push_pin_outlined,
             channel.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'
           ),
-          ('folders', Icons.folder_outlined, 'Thư mục…'),
+          if (channel.parentId == null) ...[
+            ('folders', Icons.folder_outlined, 'Thư mục…'),
+            if (_topicsOf(channel).isEmpty)
+              (
+                'topics',
+                Icons.forum_outlined,
+                channel.topics ? 'Tắt chủ đề' : 'Chia thành chủ đề'
+              ),
+          ],
           (
             'archive',
             channel.archived
@@ -277,7 +320,7 @@ class _HomePageState extends State<HomePage> {
             channel.archived ? 'Bỏ lưu trữ' : 'Lưu trữ'
           ),
           ('edit', Icons.edit_outlined, 'Sửa tên, biểu tượng'),
-          ('delete', Icons.delete_outline, 'Xóa kênh'),
+          ('delete', Icons.delete_outline, channel.parentId == null ? 'Xóa kênh' : 'Xóa chủ đề'),
         ])
           PopupMenuItem(
             value: value,
@@ -295,6 +338,11 @@ class _HomePageState extends State<HomePage> {
         await _update(channel.copyWith(pinned: !channel.pinned));
       case 'archive':
         await _update(channel.copyWith(archived: !channel.archived));
+      case 'topics':
+        await _update(channel.copyWith(topics: !channel.topics));
+        if (mounted && channel.topics && _groupId == channel.id) {
+          setState(() => _groupId = null);
+        }
       case 'folders':
         final folders = await showFolderDialog(context, channel, _folders);
         if (folders != null && mounted) {
@@ -308,9 +356,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _delete(Channel channel) async {
+    final noun = channel.parentId == null ? 'kênh' : 'chủ đề';
     final ok = await confirm(context,
-        title: 'Xóa kênh "${channel.name}"?',
-        message: 'Kênh và mọi thứ bên trong sẽ vào thùng rác của Google Drive. '
+        title: 'Xóa $noun "${channel.name}"?',
+        message: '${noun == 'kênh' ? 'Kênh' : 'Chủ đề'} và mọi thứ bên trong sẽ vào thùng rác của Google Drive. '
             'Drive tự xóa hẳn sau 30 ngày.',
         action: 'Xóa');
     if (!ok || !mounted) return;
@@ -318,7 +367,7 @@ class _HomePageState extends State<HomePage> {
       await widget.store.deleteChannel(channel.id);
       await _load();
       if (!mounted) return;
-      showUndo(context, 'Đã xóa kênh', () async {
+      showUndo(context, 'Đã xóa $noun', () async {
         await widget.store.restore(channel.id);
         await _load();
       });
@@ -359,10 +408,10 @@ class _HomePageState extends State<HomePage> {
           );
     if (!wide) {
       return PopScope(
-        canPop: chat == null && !_showArchived,
+        canPop: chat == null && !_showArchived && _groupId == null,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
-          chat != null ? _open(null) : setState(() => _showArchived = false);
+          chat != null ? _open(null) : _back();
         },
         child: chat ?? _sidebar(context),
       );
@@ -378,13 +427,27 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  void _back() => setState(() {
+        if (_showArchived) {
+          _showArchived = false;
+        } else {
+          _groupId = null;
+        }
+      });
+
+  Channel? get _group =>
+      _channels?.where((c) => c.id == _groupId).firstOrNull;
+
   Widget _sidebar(BuildContext context) => Scaffold(
         appBar: AppBar(
-          leading: _showArchived
-              ? BackButton(
-                  onPressed: () => setState(() => _showArchived = false))
+          leading: _showArchived || _groupId != null
+              ? BackButton(onPressed: _back)
               : null,
-          title: Text(_showArchived ? 'Đã lưu trữ' : 'Super Note'),
+          title: Text(_showArchived
+              ? 'Đã lưu trữ'
+              : _group == null
+                  ? 'Super Note'
+                  : '${_group!.emoji}  ${_group!.name}'),
           actions: [
             if (Prefs.instance.hasPin)
               IconButton(
@@ -438,20 +501,20 @@ class _HomePageState extends State<HomePage> {
         floatingActionButton: _results != null || _channels == null
             ? null
             : FloatingActionButton(
-                tooltip: 'Kênh mới',
+                tooltip: _groupId == null ? 'Kênh mới' : 'Chủ đề mới',
                 onPressed: _create,
                 child: const Icon(Icons.edit_outlined)),
         body: _results != null ? _resultList(_results!) : _channelList(),
       );
 
   Widget _channelList() {
-    final channels = _channels;
-    if (channels == null) {
+    final all = _channels;
+    if (all == null) {
       return _error == null
           ? const Center(child: CircularProgressIndicator())
           : ErrorRetry(error: _error!, onRetry: _load);
     }
-    if (channels.isEmpty) {
+    if (all.isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
@@ -460,12 +523,16 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     }
+    final group = _group;
+    final channels = all.where((c) => c.parentId == _groupId).toList();
     final archived = channels.where((c) => c.archived).toList();
     final visible = _sorted(channels.where((c) =>
         c.archived == _showArchived &&
-        (_showArchived || _folder == null || c.folders.contains(_folder))));
+        (_showArchived ||
+            group != null ||
+            _folder == null || c.folders.contains(_folder))));
     return Column(children: [
-      if (_folders.isNotEmpty && !_showArchived)
+      if (_folders.isNotEmpty && !_showArchived && group == null)
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
@@ -486,7 +553,8 @@ class _HomePageState extends State<HomePage> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 88),
             children: [
-              if (archived.isNotEmpty && !_showArchived && _folder == null)
+              if (archived.isNotEmpty && !_showArchived &&
+                  (_folder == null || group != null))
                 ListTile(
                   leading:
                       const CircleAvatar(child: Icon(Icons.archive_outlined)),
@@ -496,6 +564,9 @@ class _HomePageState extends State<HomePage> {
                   onTap: () => setState(() => _showArchived = true),
                 ),
               for (final c in visible) _channelTile(c),
+              // Mục gửi thẳng vào kênh, không thuộc chủ đề nào.
+              if (group != null && !_showArchived)
+                _channelTile(group, general: true),
             ],
           ),
         ),
@@ -503,20 +574,23 @@ class _HomePageState extends State<HomePage> {
     ]);
   }
 
-  Widget _channelTile(Channel c) {
+  Widget _channelTile(Channel c, {bool general = false}) {
     final scheme = Theme.of(context).colorScheme;
-    final latest = _latest[c.id];
+    final isGroup = !general && _isGroup(c);
+    final latest = isGroup ? _latestOf(c) : _latest[c.id];
     final draft =
         c.id == _selectedId ? '' : Prefs.instance.draft(c.id).trim();
+    void menu(Offset at) => general ? null : _channelMenu(c, at);
     return GestureDetector(
-      onSecondaryTapUp: (d) => _channelMenu(c, d.globalPosition),
-      onLongPressStart: (d) => _channelMenu(c, d.globalPosition),
+      onSecondaryTapUp: (d) => menu(d.globalPosition),
+      onLongPressStart: (d) => menu(d.globalPosition),
       child: ListTile(
         selected: c.id == _selectedId,
         selectedTileColor: scheme.secondaryContainer,
         leading: CircleAvatar(
-            child: Text(c.emoji, style: const TextStyle(fontSize: 20))),
-        title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text(general ? '#' : c.emoji,
+                style: const TextStyle(fontSize: 20))),
+        title: Text(general ? 'Chung' : c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: draft.isNotEmpty
             ? Text.rich(
                 TextSpan(children: [
@@ -529,7 +603,8 @@ class _HomePageState extends State<HomePage> {
             : Text(latest == null ? 'Chưa có gì' : summaryOf(latest),
                 maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (c.pinned) const Icon(Icons.push_pin, size: 14),
+          if (isGroup) const Icon(Icons.forum_outlined, size: 14),
+          if (c.pinned && !general) const Icon(Icons.push_pin, size: 14),
           if (latest != null) ...[
             const SizedBox(width: 4),
             Text(formatDay(latest.createdAt) == 'Hôm nay'
@@ -537,7 +612,9 @@ class _HomePageState extends State<HomePage> {
                 : formatDay(latest.createdAt)),
           ],
         ]),
-        onTap: () => _open(c.id),
+        onTap: isGroup
+            ? () => setState(() => _groupId = c.id)
+            : () => _open(c.id),
       ),
     );
   }
@@ -561,7 +638,10 @@ class _HomePageState extends State<HomePage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis),
                 subtitle: Text(
-                    '${names[item.channelId]?.name ?? ''} · ${formatDay(item.createdAt)}'),
+                    '${[
+                      ?names[names[item.channelId]?.parentId]?.name,
+                      names[item.channelId]?.name ?? '',
+                    ].join(' › ')} · ${formatDay(item.createdAt)}'),
                 onTap: names.containsKey(item.channelId)
                     ? () => _open(item.channelId, item)
                     : null,

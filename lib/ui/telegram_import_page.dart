@@ -132,6 +132,7 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
               title: Text('${chat.emoji} ${chat.name}',
                   maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text(
+                  '${chat.topics.isEmpty ? '' : '${chat.topics.length} chủ đề, '}'
                   '${chat.messages.length} tin, ${formatSize(chat.bytes)}'),
               value: _selected.contains(chat),
               onChanged: (on) => setState(() =>

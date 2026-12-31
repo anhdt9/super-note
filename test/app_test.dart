@@ -167,6 +167,37 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('chia kênh thành chủ đề', (tester) async {
+    final store = DemoStore(seed: false);
+    final a = await store.createChannel('Nhóm', '📁');
+    await store.addNote(a.id, 'mục chung');
+    await pumpHome(tester, store, const Size(390, 900));
+    await menu(tester, find.text('Nhóm'), 'Chia thành chủ đề');
+    await tester.tap(find.text('Nhóm'));
+    await tester.pumpAndSettle();
+    expect(find.text('Chung'), findsOneWidget);
+    await tester.tap(find.byTooltip('Chủ đề mới'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Nhật ký');
+    await tester.tap(find.text('Lưu'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'ngày đầu');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Gửi'));
+    await tester.pumpAndSettle();
+    final topic = (await store.channels()).last;
+    expect(topic.parentId, a.id);
+    expect((await store.items(channelId: topic.id)).items.single.text, 'ngày đầu');
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Nhật ký'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Nhật ký'), findsNothing);
+    expect(find.textContaining('ngày đầu'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('khóa PIN che app cho tới khi nhập đúng', (tester) async {
     Prefs.instance.setPin('1234');
     await pumpHome(tester, DemoStore(), const Size(390, 900));

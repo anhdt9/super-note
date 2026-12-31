@@ -8,6 +8,7 @@ import 'models.dart';
 import 'note_store.dart';
 
 /// Drive: thư mục "Super Note" > mỗi kênh một thư mục > mỗi mục một file.
+/// Kênh chia chủ đề có thêm một lớp: kênh > chủ đề > mục.
 ///
 /// Đánh dấu bằng `properties` (không phải `appProperties`) để không phụ thuộc
 /// OAuth client nào đã tạo file, vì mỗi nền tảng dùng một client riêng.
@@ -32,6 +33,7 @@ class DriveStore implements NoteStore {
   static const _album = 'album';
   static const _duration = 'duration';
   static const _import = 'importId';
+  static const _topics = 'topics';
 
   /// Mỗi thư mục/nhãn là một property riêng, vì Drive giới hạn 124 byte
   /// cho mỗi property và chỉ lọc được theo giá trị khớp hoàn toàn.
@@ -97,20 +99,43 @@ class DriveStore implements NoteStore {
     String? token;
     do {
       final page = await _api.files.list(
-        q: "'$root' in parents and mimeType='$_folder' and trashed=false "
+        q: "mimeType='$_folder' and trashed=false "
             "and ${_has(_type, 'channel')}",
         orderBy: 'createdTime',
         pageSize: 200,
         pageToken: token,
-        $fields: 'nextPageToken,files(id,name,properties)',
+        $fields: 'nextPageToken,files(id,name,parents,properties)',
       );
-      result.addAll((page.files ?? const []).map(_toChannel));
+      for (final f in page.files ?? const <drive.File>[]) {
+        final parent = f.parents?.firstOrNull;
+        result.add(_toChannel(f, parent == root ? null : parent));
+      }
       token = page.nextPageToken;
     } while (token != null);
-    return result;
+    // Thư mục bị chuyển đi nơi khác trên Drive thì coi như kênh thường.
+    final ids = {for (final c in result) c.id};
+    return [
+      for (final c in result)
+        c.parentId == null || ids.contains(c.parentId)
+            ? c
+            : _withParent(c, null)
+    ];
   }
 
-  Channel _toChannel(drive.File f) => Channel(
+  static Channel _withParent(Channel c, String? parentId) => Channel(
+      id: c.id,
+      name: c.name,
+      emoji: c.emoji,
+      pinned: c.pinned,
+      archived: c.archived,
+      folders: c.folders,
+      importId: c.importId,
+      topics: c.topics,
+      parentId: parentId);
+
+  static Channel _toChannel(drive.File f, String? parentId) => Channel(
+      parentId: parentId,
+      topics: f.properties?[_topics] == '1',
       id: f.id!,
       name: f.name ?? '',
       emoji: f.properties?[_emoji] ?? '📁',
@@ -121,37 +146,40 @@ class DriveStore implements NoteStore {
 
   @override
   Future<Channel> createChannel(String name, String emoji,
-          {String? importId}) async =>
+          {String? importId, String? parentId, bool topics = false}) async =>
       _toChannel(await _api.files.create(
         drive.File(
           name: name,
           mimeType: _folder,
-          parents: [await _rootId()],
+          parents: [parentId ?? await _rootId()],
           properties: {
             _type: 'channel',
             _emoji: emoji,
             _import: ?importId,
+            if (topics) _topics: '1',
           },
         ),
         $fields: 'id,name,properties',
-      ));
+      ), parentId);
 
   @override
   Future<Channel> updateChannel(Channel channel) async {
     final current = _toChannel(await _api.files
-        .get(channel.id, $fields: 'id,name,properties') as drive.File);
+        .get(channel.id, $fields: 'id,name,properties') as drive.File, null);
     return _toChannel(await _api.files.update(
       drive.File(name: channel.name, properties: {
         _emoji: channel.emoji,
         _pinned: channel.pinned ? '1' : null,
         _archived: channel.archived ? '1' : null,
+        if (current.topics != channel.topics)
+          _topics: channel.topics ? '1' : null,
         for (final f in current.folders.difference(channel.folders))
           '$_folderPrefix$f': null,
         for (final f in channel.folders) '$_folderPrefix$f': '1',
       }),
       channel.id,
       $fields: 'id,name,properties',
-    ));
+    ), channel.parentId);
   }
 
   @override

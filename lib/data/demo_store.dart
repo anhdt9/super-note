@@ -57,9 +57,10 @@ class DemoStore implements NoteStore {
   final _trash = <String>{};
   var _next = 0;
 
-  String _channel(String name, String emoji, [String? importId]) {
+  String _channel(String name, String emoji,
+      {String? importId, String? parentId, bool topics = false}) {
     final id = 'c${_next++}';
-    _channels[id] = Channel(id: id, name: name, emoji: emoji, importId: importId);
+    _channels[id] = Channel(id: id, name: name, emoji: emoji, importId: importId, parentId: parentId, topics: topics);
     return id;
   }
 
@@ -128,12 +129,17 @@ class DemoStore implements NoteStore {
 
   @override
   Future<List<Channel>> channels() async =>
-      _channels.values.where((c) => !_trash.contains(c.id)).toList();
+      _channels.values.where((c) => !_channelGone(c.id)).toList();
+
+  bool _channelGone(String? id) =>
+      id != null &&
+      (_trash.contains(id) || _channelGone(_channels[id]?.parentId));
 
   @override
   Future<Channel> createChannel(String name, String emoji,
-          {String? importId}) async =>
-      _channels[_channel(name, emoji, importId)]!;
+          {String? importId, String? parentId, bool topics = false}) async =>
+      _channels[_channel(name, emoji,
+          importId: importId, parentId: parentId, topics: topics)]!;
 
   @override
   Future<Item?> findImported(String channelId, String importId) async =>
@@ -162,7 +168,7 @@ class DemoStore implements NoteStore {
     final all = _items.values
         .where((i) =>
             !_trash.contains(i.id) &&
-            !_trash.contains(i.channelId) &&
+            !_channelGone(i.channelId) &&
             (channelId == null || i.channelId == channelId) &&
             (kinds.isEmpty || kinds.contains(i.kind)) &&
             (tag == null || i.tags.contains(tag)) &&

@@ -28,7 +28,11 @@ class TgMessage {
     this.album,
     this.pinned = false,
     this.missingFile = false,
+    this.topic,
   });
+
+  /// Mã chủ đề chứa tin; null nếu nằm ở phần chung.
+  final int? topic;
   final int id;
   final DateTime at;
   final String text;
@@ -45,7 +49,11 @@ class TgMessage {
 }
 
 class TgChat {
-  const TgChat(this.id, this.name, this.emoji, this.messages);
+  const TgChat(this.id, this.name, this.emoji, this.messages,
+      [this.topics = const {}]);
+
+  /// Mã chủ đề và tên mới nhất của nó.
+  final Map<int, String> topics;
   final String id, name, emoji;
   final List<TgMessage> messages;
 
@@ -107,6 +115,24 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
       if (m['action'] == 'pin_message') m['message_id']
   };
 
+  // Tin trong một chủ đề trỏ về tin tạo chủ đề, trực tiếp hoặc qua chuỗi trả lời.
+  final topics = <int, String>{
+    for (final m in raw)
+      if (m['action'] == 'topic_created')
+        m['id'] as int: m['title'] as String? ?? 'Chủ đề'
+  };
+  final topicOf = <int, int?>{for (final t in topics.keys) t: t};
+  for (final m in raw) {
+    if (topics.isEmpty) break;
+    final to = m['reply_to_message_id'] ?? m['message_id'];
+    topicOf.putIfAbsent(m['id'] as int, () => topicOf[to]);
+    final topic = topicOf[m['id']], title = m['new_title'];
+    if (m['action'] == 'topic_edit' && topic != null && title is String &&
+        title.isNotEmpty) {
+      topics[topic] = title;
+    }
+  }
+
   // Bản export không ghi mã album, nhưng các ảnh của một album luôn có cùng
   // giây gửi, cùng người gửi và nằm liền nhau.
   final albums = <int, String>{};
@@ -129,6 +155,7 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
     if (run.isNotEmpty &&
         (run.last['date'] != m['date'] ||
             run.last['from_id'] != m['from_id'] ||
+            topicOf[run.last['id']] != topicOf[m['id']] ||
             run.length == 10)) {
       closeRun();
     }
@@ -149,7 +176,12 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
       m,
       folder,
       at: DateTime.fromMillisecondsSinceEpoch(seconds * 1000 + inSecond),
-      sender: !saved && !channel && (me == null || m['from_id'] != me)
+      topic: topicOf[m['id']],
+      // Gửi ẩn danh trong nhóm thì người gửi chính là nhóm.
+      sender: !saved &&
+              !channel &&
+              m['from_id'] != 'channel$id' &&
+              (me == null || m['from_id'] != me)
           ? m['from'] as String?
           : null,
       album: albums[m['id']],
@@ -168,13 +200,15 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
                   : type == 'bot_chat'
                       ? '🤖'
                       : '👤',
-      messages);
+      messages,
+      topics);
 }
 
 TgMessage _parseMessage(Map<String, dynamic> m, String folder,
     {required DateTime at,
     String? sender,
     String? album,
+    int? topic,
     required bool pinned}) {
   final media = m['media_type'] as String?;
   final reference = (m['photo'] ?? m['file']) as String?;
@@ -250,7 +284,10 @@ TgMessage _parseMessage(Map<String, dynamic> m, String folder,
       _ => null,
     },
     size: size,
-    replyTo: m['reply_to_message_id'] as int?,
+    topic: topic,
+    replyTo: m['reply_to_message_id'] == topic
+        ? null
+        : m['reply_to_message_id'] as int?,
     album: path == null ? null : album,
     pinned: pinned,
     missingFile: reference != null && path == null,
@@ -329,8 +366,18 @@ class TelegramImport extends ChangeNotifier {
         notifyListeners();
         final channel = channels[chat.importId] ??
             await store.createChannel(chat.name, chat.emoji,
-                importId: chat.importId);
-        await _chat(chat, channel.id);
+                importId: chat.importId, topics: chat.topics.isNotEmpty);
+        final topics = <int, String>{};
+        for (final MapEntry(key: id, value: name) in chat.topics.entries) {
+          if (_stop) break;
+          final importId = '${chat.importId}/$id';
+          final topic = channels[importId] ??
+              await store.createChannel(name, '💬',
+                  importId: importId, parentId: channel.id);
+          topics[id] = topic.id;
+        }
+        if (_stop) break;
+        await _chat(chat, channel.id, topics);
       }
     } catch (e) {
       error = e;
@@ -340,17 +387,22 @@ class TelegramImport extends ChangeNotifier {
     }
   }
 
-  Future<void> _chat(TgChat chat, String channelId) async {
+  Future<void> _chat(
+      TgChat chat, String channelId, Map<int, String> topics) async {
     final ids = <String, Future<String?>>{};
-    String? token;
-    do {
-      final page = await _retry(() =>
-          store.items(channelId: channelId, pageToken: token, limit: 1000));
-      for (final item in page.items) {
-        if (item.importId != null) ids[item.importId!] = Future.value(item.id);
-      }
-      token = page.nextToken;
-    } while (token != null && !_stop);
+    for (final id in [channelId, ...topics.values]) {
+      String? token;
+      do {
+        final page = await _retry(
+            () => store.items(channelId: id, pageToken: token, limit: 1000));
+        for (final item in page.items) {
+          if (item.importId != null) {
+            ids[item.importId!] = Future.value(item.id);
+          }
+        }
+        token = page.nextToken;
+      } while (token != null && !_stop);
+    }
 
     final active = <Future<void>>{};
     for (final message in chat.messages) {
@@ -364,7 +416,8 @@ class TelegramImport extends ChangeNotifier {
       final reply = message.replyTo == null
           ? null
           : ids['${chat.id}/${message.replyTo}'];
-      final sending = _send(chat, channelId, message, key, reply);
+      final sending = _send(
+          chat, topics[message.topic] ?? channelId, message, key, reply);
       ids[key] = sending;
       late final Future<void> slot;
       slot = sending.then((_) {

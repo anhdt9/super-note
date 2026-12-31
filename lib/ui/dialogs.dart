@@ -6,10 +6,11 @@ import '../data/note_store.dart';
 const channelEmojis = [
   '📁', '💼', '🏠', '🧾', '📚', '🖼️', '🎬', '🎵', '💡', '❤️', //
   '✈️', '🏥', '🎓', '💻', '🔑', '🛒', '⚽', '🍜', '🚗', '⭐',
+  '💬', '📝', '🔥', '💸', '📈', '📉', '✅', '❌', '🎯', '🔖',
 ];
 
 Future<({String name, String emoji})?> showChannelDialog(BuildContext context,
-    [Channel? channel]) {
+    {Channel? channel, String noun = 'kênh'}) {
   final name = TextEditingController(text: channel?.name);
   var emoji = channel?.emoji ?? channelEmojis.first;
   return showDialog(
@@ -23,7 +24,9 @@ Future<({String name, String emoji})?> showChannelDialog(BuildContext context,
       }
 
       return AlertDialog(
-        title: Text(channel == null ? 'Kênh mới' : 'Sửa kênh'),
+        title: Text(channel == null
+            ? '${noun[0].toUpperCase()}${noun.substring(1)} mới'
+            : 'Sửa $noun'),
         content: SizedBox(
           width: 360,
           child: SingleChildScrollView(
@@ -32,7 +35,7 @@ Future<({String name, String emoji})?> showChannelDialog(BuildContext context,
                 controller: name,
                 autofocus: true,
                 maxLength: 80,
-                decoration: const InputDecoration(labelText: 'Tên kênh'),
+                decoration: InputDecoration(labelText: 'Tên $noun'),
                 onSubmitted: (_) => submit(),
               ),
               Wrap(children: [
@@ -240,7 +243,11 @@ Future<Channel?> showChannelPicker(
           for (final c in channels)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, c),
-              child: Text('${c.emoji}  ${c.name}'),
+              child: Text([
+                for (final parent in channels)
+                  if (parent.id == c.parentId) '${parent.emoji}  ${parent.name} › ',
+                '${c.emoji}  ${c.name}'
+              ].join()),
             ),
         ],
       ),

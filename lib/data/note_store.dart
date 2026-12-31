@@ -24,11 +24,12 @@ class UploadSource {
 }
 
 abstract class NoteStore {
+  /// Gồm cả các chủ đề, nhận ra bằng [Channel.parentId].
   Future<List<Channel>> channels();
   Future<Channel> createChannel(String name, String emoji,
-      {String? importId});
+      {String? importId, String? parentId, bool topics = false});
 
-  /// Lưu tên, biểu tượng, ghim, lưu trữ và thư mục của [channel].
+  /// Lưu tên, biểu tượng, ghim, lưu trữ, thư mục và chế độ chủ đề của [channel].
   Future<Channel> updateChannel(Channel channel);
   Future<void> deleteChannel(String id);
 

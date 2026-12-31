@@ -36,8 +36,16 @@ class Channel {
     this.archived = false,
     this.folders = const {},
     this.importId,
+    this.parentId,
+    this.topics = false,
   });
   final String id, name, emoji;
+
+  /// Kênh cha nếu đây là một chủ đề; null nếu là kênh thường.
+  final String? parentId;
+
+  /// Kênh được chia thành các chủ đề, như nhóm có topic của Telegram.
+  final bool topics;
 
   /// Mã cuộc trò chuyện gốc nếu kênh được nhập từ app khác.
   final String? importId;
@@ -52,6 +60,7 @@ class Channel {
     bool? pinned,
     bool? archived,
     Set<String>? folders,
+    bool? topics,
   }) =>
       Channel(
         id: id,
@@ -61,6 +70,8 @@ class Channel {
         archived: archived ?? this.archived,
         folders: folders ?? this.folders,
         importId: importId,
+        parentId: parentId,
+        topics: topics ?? this.topics,
       );
 }
 
