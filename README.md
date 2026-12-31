@@ -47,7 +47,7 @@ Tất cả client phải nằm trong **cùng một project**, nếu không các 
    | Windows, macOS | Desktop app | Không |
    | Android | Android | Package `com.supernote.super_note` và SHA-1 (lệnh bên dưới). Sau khi tạo, mở **Advanced settings** và bật **Custom URI scheme** |
    | iOS | iOS | Bundle ID `com.supernote.superNote` |
-   | Web | Web application | **Authorized JavaScript origins**: địa chỉ host trang, và `http://localhost:8123` để thử |
+   | Web | Web application | **Authorized JavaScript origins**: địa chỉ host trang, và `http://localhost:8123` để thử. **Authorized redirect URIs**: địa chỉ đầy đủ của trang, có dấu `/` cuối |
 
    SHA-1 của khóa debug, đang dùng để ký cả bản release:
 
@@ -93,7 +93,7 @@ File bạn tự thả vào thư mục này qua trang Drive **không hiện** tro
 ## Giới hạn hiện tại
 
 - Cần có mạng, chưa có chế độ offline.
-- Web: đăng nhập được nhớ tới khi đăng xuất. Google chỉ cấp phiên khoảng 1 giờ, app tự gia hạn khi đang dùng; mở lại sau hơn 1 giờ thì bấm Đăng nhập một lần. File đã mở được giữ
+- Web: đăng nhập được nhớ tới khi đăng xuất. Google chỉ cấp phiên khoảng 1 giờ, app tự xin phiên mới khi đang dùng và khi mở lại, miễn là trình duyệt còn đăng nhập tài khoản chủ. File đã mở được giữ
   trong trình duyệt (tối đa 1 GB) nên lần sau không tải lại; lần tải đầu gom trong bộ nhớ, không
   hợp với file rất lớn.
 - Tải lên bị dừng nếu đóng app giữa chừng.

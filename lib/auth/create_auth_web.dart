@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:math';
 
 import 'package:google_identity_services_web/loader.dart' as gis;
 import 'package:google_identity_services_web/oauth2.dart';
@@ -16,6 +17,7 @@ GoogleAuth createGoogleAuth() => _WebAuth();
 /// Trình duyệt không được cấp refresh token, chỉ có token sống khoảng 1 giờ.
 /// Token nằm trong localStorage tới khi đăng xuất. Sắp hết hạn thì xin token
 /// mới ngay trong cú bấm kế tiếp, vì chỉ lúc đó trình duyệt mới cho mở popup.
+/// Mở lại app khi token đã hết hạn thì đi vòng qua trang Google rồi quay về.
 class _WebAuth implements GoogleAuth {
   _WebAuth() {
     web.window.addEventListener(
@@ -31,6 +33,8 @@ class _WebAuth implements GoogleAuth {
   }
 
   static const _key = 'super_note.session';
+  static const _stateKey = 'super_note.oauth_state';
+  static const _responseKey = 'super_note.oauth';
   WebToken? _token;
   Future<void>? _renewing;
   DateTime? _nextRenewal;
@@ -52,11 +56,50 @@ class _WebAuth implements GoogleAuth {
     // Nạp sẵn để popup mở ngay trong cú bấm, không bị trình duyệt chặn.
     unawaited(_load().then((_) {}, onError: (_) {}));
     try {
-      _token = WebToken.decode(web.window.localStorage.getItem(_key));
+      final local = web.window.localStorage, tab = web.window.sessionStorage;
+      final response = tab.getItem(_responseKey), state = tab.getItem(_stateKey);
+      tab
+        ..removeItem(_responseKey)
+        ..removeItem(_stateKey);
+      final saved = local.getItem(_key);
+      _token = WebToken.decode(saved);
+      if (_token != null) return true;
+      // Không có bản lưu nghĩa là chưa đăng nhập hoặc đã đăng xuất.
+      if (saved == null) return false;
+      if (WebToken.fromRedirect(response, state) case final token?) {
+        _save(token);
+        return true;
+      }
+      // Vừa thử mà Google không cho thì để người dùng bấm, tránh lặp vô hạn.
+      if (state != null || !_canRedirect) return false;
+      return await _redirect(tab);
     } catch (_) {
-      _token = null;
+      return _token != null;
     }
-    return _token != null;
+  }
+
+  static bool get _canRedirect =>
+      web.window.location.protocol == 'https:' && web.window.navigator.onLine;
+
+  /// Rời trang nên bình thường không trả về; quá lâu thì coi như không được.
+  Future<bool> _redirect(web.Storage tab) {
+    final random = Random.secure();
+    final state = [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0')
+    ].join();
+    tab.setItem(_stateKey, state);
+    web.window.location.replace(WebToken.silentUri(
+      clientId: AppConfig.clientId,
+      scope: AppConfig.driveScope,
+      email: AppConfig.ownerEmail,
+      redirect: Uri.parse(web.document.baseURI)
+          .replace(query: null)
+          .removeFragment()
+          .toString(),
+      state: state,
+    ).toString());
+    return Future.delayed(const Duration(seconds: 15), () => false);
   }
 
   Future<void>? _loading;

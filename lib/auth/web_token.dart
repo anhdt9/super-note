@@ -30,4 +30,39 @@ class WebToken {
     }
     return null;
   }
+
+  /// Địa chỉ xin token mới mà không hỏi gì, Google trả về ngay [redirect].
+  static Uri silentUri(
+          {required String clientId,
+          required String scope,
+          required String email,
+          required String redirect,
+          required String state}) =>
+      Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
+        'client_id': clientId,
+        'redirect_uri': redirect,
+        'response_type': 'token',
+        'scope': scope,
+        'login_hint': email,
+        'prompt': 'none',
+        'state': state,
+      });
+
+  /// Đọc phần Google trả về. Null nếu bị từ chối, hoặc [state] không khớp
+  /// (không phải do trang này yêu cầu).
+  static WebToken? fromRedirect(String? response, String? state,
+      [DateTime? now]) {
+    if (response == null || state == null || state.isEmpty) return null;
+    final Map<String, String> data;
+    try {
+      data = Uri.splitQueryString(response);
+    } on ArgumentError {
+      return null;
+    }
+    final token = data['access_token'] ?? '';
+    if (token.isEmpty || data['state'] != state) return null;
+    final seconds = int.tryParse(data['expires_in'] ?? '') ?? 3600;
+    return WebToken(
+        token, (now ?? DateTime.now()).add(Duration(seconds: seconds - 60)));
+  }
 }

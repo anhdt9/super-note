@@ -23,4 +23,25 @@ void main() {
       expect(WebToken.decode(bad, now), isNull);
     }
   });
+
+  test('nhận phiên Google trả về, chỉ khi do chính trang này yêu cầu', () {
+    const response = 'state=abc&access_token=t%2F1&expires_in=3600';
+    final token = WebToken.fromRedirect(response, 'abc', now)!;
+    expect(token.value, 't/1');
+    expect(token.expiry, now.add(const Duration(seconds: 3540)));
+    expect(WebToken.fromRedirect(response, 'khac', now), isNull);
+    expect(WebToken.fromRedirect(response, null, now), isNull);
+    expect(WebToken.fromRedirect('state=&access_token=t', '', now), isNull);
+    expect(WebToken.fromRedirect('error=login_required&state=abc', 'abc', now),
+        isNull);
+  });
+
+  test('xin phiên mới không hiện câu hỏi', () {
+    final uri = WebToken.silentUri(
+        clientId: 'id', scope: 's', email: 'chu@gmail.com',
+        redirect: 'https://a.io/app/', state: 'x');
+    expect(uri.host, 'accounts.google.com');
+    expect(uri.queryParameters, containsPair('prompt', 'none'));
+    expect(uri.queryParameters, containsPair('redirect_uri', 'https://a.io/app/'));
+  });
 }
