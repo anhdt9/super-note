@@ -30,7 +30,10 @@ class TgMessage {
     this.missingFile = false,
     this.topic,
     this.incoming = false,
+    this.reactions = const {},
   });
+
+  final Set<String> reactions;
 
   /// Do người khác gửi; [text] mở đầu bằng tên người đó.
   final bool incoming;
@@ -54,7 +57,10 @@ class TgMessage {
 
 class TgChat {
   const TgChat(this.id, this.name, this.emoji, this.messages,
-      [this.topics = const {}]);
+      [this.topics = const {}, this.topicEmojis = const {}]);
+
+  /// Biểu tượng của chủ đề, nếu biết.
+  final Map<int, String> topicEmojis;
 
   /// Mã chủ đề và tên mới nhất của nó.
   final Map<int, String> topics;
@@ -65,6 +71,11 @@ class TgChat {
   int get missing => messages.where((m) => m.missingFile).length;
   String get importId => 'tg$id';
 }
+
+/// Bản export ghi việc đổi tên chủ đề mà không ghi là chủ đề nào, và biểu tượng
+/// chỉ là mã số. File này, nếu có trong thư mục export, cho biết tên và biểu
+/// tượng đúng: `{"<mã nhóm>": {"<mã chủ đề>": ["tên", "🔥"]}}`.
+const topicNamesFile = 'super_note_topics.json';
 
 /// Đọc thư mục Telegram Desktop xuất ra ở dạng JSON.
 Future<List<TgChat>> readTelegramExport(String folder) => Isolate.run(() {
@@ -85,14 +96,19 @@ Future<List<TgChat>> readTelegramExport(String folder) => Isolate.run(() {
               f.closeSync();
             }
           });
-      return parseTelegramExport(data as Map<String, dynamic>, folder);
+      final names = File(p.join(folder, topicNamesFile));
+      return parseTelegramExport(data as Map<String, dynamic>, folder,
+          topicNames: names.existsSync()
+              ? jsonDecode(names.readAsStringSync()) as Map<String, dynamic>
+              : const {});
     });
 
 extension<T> on T {
   R let<R>(R Function(T) f) => f(this);
 }
 
-List<TgChat> parseTelegramExport(Map<String, dynamic> data, String folder) {
+List<TgChat> parseTelegramExport(Map<String, dynamic> data, String folder,
+    {Map<String, dynamic> topicNames = const {}}) {
   final me = (data['personal_information'] as Map?)?['user_id'];
   final chats = data['messages'] is List
       ? [data]
@@ -102,13 +118,15 @@ List<TgChat> parseTelegramExport(Map<String, dynamic> data, String folder) {
         ];
   return [
     for (final chat in chats.cast<Map<String, dynamic>>())
-      if (_parseChat(chat, folder, me == null ? null : 'user$me')
+      if (_parseChat(chat, folder, me == null ? null : 'user$me',
+              topicNames['${chat['id']}'] as Map<String, dynamic>? ?? const {})
           case final parsed when parsed.messages.isNotEmpty)
         parsed
   ];
 }
 
-TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
+TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me,
+    Map<String, dynamic> topicNames) {
   final type = chat['type'] as String? ?? '';
   final id = '${chat['id']}';
   final saved = type == 'saved_messages';
@@ -125,6 +143,16 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
       if (m['action'] == 'topic_created')
         m['id'] as int: m['title'] as String? ?? 'Chủ đề'
   };
+  // Tin tạo chủ đề có thể thiếu trong bản export dù tin trả lời vẫn còn.
+  final ids = {for (final m in raw) m['id']};
+  if (topics.isNotEmpty) {
+    for (final m in raw) {
+      if (m['reply_to_message_id'] case final int to
+          when !ids.contains(to) && topicNames.containsKey('$to')) {
+        topics[to] = 'Chủ đề';
+      }
+    }
+  }
   final topicOf = <int, int?>{for (final t in topics.keys) t: t};
   for (final m in raw) {
     if (topics.isEmpty) break;
@@ -134,6 +162,20 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
     if (m['action'] == 'topic_edit' && topic != null && title is String &&
         title.isNotEmpty) {
       topics[topic] = title;
+    }
+  }
+
+  final topicEmojis = <int, String>{};
+  // Phần chung của Telegram là chủ đề số 1 và có thể được đặt tên riêng.
+  final general =
+      topics.isNotEmpty && !topics.containsKey(1) && topicNames['1'] != null
+          ? 1
+          : null;
+  if (general != null) topics[general] = 'Chung';
+  for (final id in topics.keys) {
+    if (topicNames['$id'] case [final String name, final String emoji]) {
+      topics[id] = name;
+      topicEmojis[id] = emoji;
     }
   }
 
@@ -180,7 +222,7 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
       m,
       folder,
       at: DateTime.fromMillisecondsSinceEpoch(seconds * 1000 + inSecond),
-      topic: topicOf[m['id']],
+      topic: topicOf[m['id']] ?? general,
       // Gửi ẩn danh trong nhóm thì người gửi chính là nhóm.
       sender: !saved &&
               !channel &&
@@ -205,7 +247,8 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me) {
                       ? '🤖'
                       : '👤',
       messages,
-      topics);
+      topics,
+      topicEmojis);
 }
 
 TgMessage _parseMessage(Map<String, dynamic> m, String folder,
@@ -290,6 +333,11 @@ TgMessage _parseMessage(Map<String, dynamic> m, String folder,
     size: size,
     topic: topic,
     incoming: sender != null,
+    reactions: {
+      for (final r in (m['reactions'] as List? ?? const []).cast<Map>())
+        // Telegram bỏ ký tự chọn kiểu màu của trái tim, app thì có.
+        if (r['emoji'] case final String e) e == '❤' ? '❤️' : e
+    },
     replyTo: m['reply_to_message_id'] == topic
         ? null
         : m['reply_to_message_id'] as int?,
@@ -377,7 +425,7 @@ class TelegramImport extends ChangeNotifier {
           if (_stop) break;
           final importId = '${chat.importId}/$id';
           final topic = channels[importId] ??
-              await store.createChannel(name, '💬',
+              await store.createChannel(name, chat.topicEmojis[id] ?? '💬',
                   importId: importId, parentId: channel.id);
           topics[id] = topic.id;
         }
@@ -395,6 +443,7 @@ class TelegramImport extends ChangeNotifier {
   Future<void> _chat(
       TgChat chat, String channelId, Map<int, String> topics) async {
     final ids = <String, Future<String?>>{};
+    final existing = <String, Item>{};
     for (final id in [channelId, ...topics.values]) {
       String? token;
       do {
@@ -402,7 +451,9 @@ class TelegramImport extends ChangeNotifier {
             () => store.items(channelId: id, pageToken: token, limit: 1000));
         for (final item in page.items) {
           if (item.importId != null) {
-            ids[item.importId!.replaceFirst('@', '')] = Future.value(item.id);
+            final key = item.importId!.replaceFirst('@', '');
+            ids[key] = Future.value(item.id);
+            existing[key] = item;
           }
         }
         token = page.nextToken;
@@ -414,6 +465,11 @@ class TelegramImport extends ChangeNotifier {
       if (_stop || error != null) break;
       final key = '${chat.id}/${message.id}';
       if (ids.containsKey(key)) {
+        final item = existing[key];
+        if (item != null && !item.tags.containsAll(message.reactions)) {
+          await _retry(() =>
+              store.setTags(item, {...item.tags, ...message.reactions}));
+        }
         done++;
         continue;
       }
@@ -470,6 +526,9 @@ class TelegramImport extends ChangeNotifier {
         // Mất phản hồi giữa chừng: có thể Drive đã nhận rồi.
         alreadyDone: () => store.findImported(channelId, id),
       );
+      if (m.reactions.isNotEmpty) {
+        await _retry(() => store.setTags(item, m.reactions));
+      }
       done++;
       _failedInRow = 0;
       notifyListeners();

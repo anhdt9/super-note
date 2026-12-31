@@ -129,6 +129,50 @@ void main() {
     expect((items[2].text, items[2].name, items[3].size), ('chú thích', 'a.jpg', 2));
   });
 
+  test('cảm xúc, tên và biểu tượng chủ đề, tin của người khác', () async {
+    final data = jsonDecode(jsonEncode(export)) as Map<String, dynamic>;
+    final list = (data['chats'] as Map)['list'] as List;
+    ((list[1] as Map)['messages'] as List)[0]['reactions'] = [
+      {'type': 'emoji', 'emoji': '❤', 'count': 1}
+    ];
+    final chats = parseTelegramExport(data, '.', topicNames: {
+      '9': {'1': ['Tên mới', '🔥'], '99': ['không có', '🔥']}
+    });
+    expect(chats.last.topics, {1: 'Tên mới'});
+    final store = DemoStore();
+    await TelegramImport(store, chats.sublist(1)).run();
+    final channels = await store.channels();
+    final topic = channels.singleWhere((c) => c.name == 'Tên mới');
+    expect(topic.emoji, '🔥');
+    final lan = channels.singleWhere((c) => c.name == 'Lan');
+    final item = (await store.items(channelId: lan.id))
+        .items
+        .singleWhere((i) => i.body == 'chào');
+    expect(item.sender, 'Lan');
+    expect(item.tags, {'❤️'});
+    await store.setTags(item, {}); // lần trước gắn không được
+    final again = TelegramImport(store, chats.sublist(1));
+    await again.run();
+    expect(again.finished, isTrue);
+    final items = (await store.items(channelId: lan.id)).items;
+    expect(items, hasLength(2));
+    expect(items.singleWhere((i) => i.body == 'chào').tags, {'❤️'});
+  });
+
+  test('phần chung có tên riêng, chủ đề thiếu tin tạo', () {
+    final chat = parseTelegramExport({
+      'type': 'private_supergroup', 'id': 5, 'name': 'Nhóm',
+      'messages': [
+        {'id': 2, 'type': 'service', 'date': '2020-01-01T00:00:00', 'action': 'topic_created', 'title': 'A'},
+        msg(3, 100, {'text': 'chung'}),
+        msg(4, 200, {'text': 'riêng', 'reply_to_message_id': 2}),
+        msg(8, 300, {'text': 'lạc', 'reply_to_message_id': 7}),
+      ],
+    }, '.', topicNames: {'5': {'1': ['Phí', '💬'], '7': ['B', '🔥'], '6': ['C', '🔥']}}).single;
+    expect(chat.topics, {2: 'A', 7: 'B', 1: 'Phí'});
+    expect(chat.messages.map((m) => m.topic), [1, 2, 7]);
+  });
+
   test('mất phản hồi giữa chừng: thử lại mà không tạo bản thứ hai', () async {
     final store = FlakyStore();
     final job = TelegramImport(store, [(await readTelegramExport(dir.path))[1]]);

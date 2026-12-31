@@ -13,7 +13,31 @@ http.Response json(Object body, [Map<String, String> headers = const {}]) =>
       ...headers,
     });
 
+/// Luật thật của Drive, từng làm hỏng việc gắn cảm xúc và chia thư mục.
+void checkKeys(Object? properties) {
+  for (final MapEntry(:key, :value) in (properties as Map).entries) {
+    expect(key, matches(RegExp(r'^[A-Za-z0-9.!@$%^&*()\-_/]+$')));
+    expect(utf8.encode('$key${value ?? ''}').length, lessThanOrEqualTo(124));
+  }
+}
+
 void main() {
+  test('tên thư mục và cảm xúc hợp lệ với Drive', () async {
+    final store = DriveStore(MockClient((r) async {
+      if (r.method == 'GET') return json({'id': 'c', 'name': 'x'});
+      final properties = (jsonDecode(r.body) as Map)['properties'];
+      checkKeys(properties);
+      return json({'id': 'c', 'name': 'x', 'properties': properties});
+    }));
+    final folders = {'Công việc: 50%', 'ộ' * 24};
+    final channel = await store.updateChannel(
+        Channel(id: 'c', name: 'x', emoji: '📁', folders: folders));
+    expect(channel.folders, folders);
+    final item = Item(id: 'i', channelId: 'c', kind: ItemKind.note, name: '',
+        text: '', createdAt: DateTime(2026));
+    expect((await store.setTags(item, {'❤️', '😁'})).tags, {'❤️', '😁'});
+  });
+
   test('tạo thư mục gốc đúng một lần rồi liệt kê kênh', () async {
     var created = 0;
     final store = DriveStore(MockClient((r) async {
@@ -104,22 +128,22 @@ void main() {
     final bodies = <Map>[];
     final store = DriveStore(MockClient((r) async {
       if (r.method == 'GET') {
-        return json({'id': 'c', 'name': 'x', 'properties': {'f:Cũ': '1'}});
+        return json({'id': 'c', 'name': 'x', 'properties': {'f.Q8Wp': '1'}});
       }
       bodies.add(jsonDecode(r.body) as Map);
-      return json({'id': 'c', 'name': 'x', 'properties': {'f:Mới': '1', 't:⭐': '1'}});
+      return json({'id': 'c', 'name': 'x', 'properties': {'f.TeG7m2k': '1', 't.4q2Q': '1'}});
     }));
     final channel = await store.updateChannel(const Channel(
         id: 'c', name: 'x', emoji: '📁', folders: {'Mới'}));
     expect(bodies[0]['properties'],
-        {'emoji': '📁', 'pinned': null, 'archived': null, 'f:Cũ': null, 'f:Mới': '1'});
+        {'emoji': '📁', 'pinned': null, 'archived': null, 'f.Q8Wp': null, 'f.TeG7m2k': '1'});
     expect(channel.folders, {'Mới'});
     final item = await store.item('c');
     await store.setTags(
         Item(id: 'i', channelId: 'c', kind: item!.kind, name: '', text: '',
             createdAt: DateTime(2026), tags: const {'👍'}),
         {'⭐'});
-    expect(bodies[1]['properties'], {'t:👍': null, 't:⭐': '1'});
+    expect(bodies[1]['properties'], {'t.8J-RjQ': null, 't.4q2Q': '1'});
   });
 
   test('chuyển tiếp: bản sao không mang theo ghim và trả lời', () async {

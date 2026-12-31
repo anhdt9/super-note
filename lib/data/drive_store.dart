@@ -37,15 +37,28 @@ class DriveStore implements NoteStore {
 
   /// Mỗi thư mục/nhãn là một property riêng, vì Drive giới hạn 124 byte
   /// cho mỗi property và chỉ lọc được theo giá trị khớp hoàn toàn.
-  static const _folderPrefix = 'f:';
-  static const _tagPrefix = 't:';
+  /// Tên property chỉ được có chữ không dấu, số và vài ký hiệu, nên tên thư mục
+  /// và cảm xúc phải mã hóa base64url.
+  static const _folderPrefix = 'f.';
+  static const _tagPrefix = 't.';
+
+  static String _key(String prefix, String value) =>
+      '$prefix${base64Url.encode(utf8.encode(value)).replaceAll('=', '')}';
 
   static Set<String> _withPrefix(Map<String, String?>? props, String prefix) =>
       {
         for (final e in (props ?? const <String, String?>{}).entries)
           if (e.key.startsWith(prefix) && e.value != null)
-            e.key.substring(prefix.length)
+            ?_decode(e.key.substring(prefix.length))
       };
+
+  static String? _decode(String value) {
+    try {
+      return utf8.decode(base64Url.decode(base64Url.normalize(value)));
+    } on FormatException {
+      return null;
+    }
+  }
 
   /// `description` giữ bản xem nhanh để liệt kê không cần tải từng ghi chú.
   static const maxPreview = 4000;
@@ -174,8 +187,8 @@ class DriveStore implements NoteStore {
         if (current.topics != channel.topics)
           _topics: channel.topics ? '1' : null,
         for (final f in current.folders.difference(channel.folders))
-          '$_folderPrefix$f': null,
-        for (final f in channel.folders) '$_folderPrefix$f': '1',
+          _key(_folderPrefix, f): null,
+        for (final f in channel.folders) _key(_folderPrefix, f): '1',
       }),
       channel.id,
       $fields: 'id,name,properties',
@@ -203,7 +216,7 @@ class DriveStore implements NoteStore {
         if (channelId != null) "'${escape(channelId)}' in parents",
         if (kinds.isNotEmpty)
           '(${kinds.map((k) => _has(_kind, k.name)).join(' or ')})',
-        if (tag != null) _has('$_tagPrefix$tag', '1'),
+        if (tag != null) _has(_key(_tagPrefix, tag), '1'),
         if (pinnedOnly) _has(_pinned, '1'),
         if (text.isNotEmpty) "fullText contains '${escape(text)}'",
       ].join(' and '),
@@ -397,8 +410,8 @@ class DriveStore implements NoteStore {
   @override
   Future<Item> setTags(Item item, Set<String> tags) =>
       _setProperties(item.id, {
-        for (final t in item.tags.difference(tags)) '$_tagPrefix$t': null,
-        for (final t in tags) '$_tagPrefix$t': '1',
+        for (final t in item.tags.difference(tags)) _key(_tagPrefix, t): null,
+        for (final t in tags) _key(_tagPrefix, t): '1',
       });
 
   @override
