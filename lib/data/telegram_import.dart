@@ -75,7 +75,8 @@ class TgChat {
 
 /// Bản export ghi việc đổi tên chủ đề mà không ghi là chủ đề nào, và biểu tượng
 /// chỉ là mã số. File này, nếu có trong thư mục export, cho biết tên và biểu
-/// tượng đúng: `{"<mã nhóm>": {"<mã chủ đề>": ["tên", "🔥"]}}`.
+/// tượng đúng: `{"<mã nhóm>": {"<mã chủ đề>": ["tên", "🔥"]}}`. Bản export của
+/// riêng một nhóm không ghi mình là ai, nên có thể thêm `"me": <mã người dùng>`.
 const topicNamesFile = 'super_note_topics.json';
 
 /// Đọc thư mục Telegram Desktop xuất ra ở dạng JSON.
@@ -110,7 +111,8 @@ extension<T> on T {
 
 List<TgChat> parseTelegramExport(Map<String, dynamic> data, String folder,
     {Map<String, dynamic> topicNames = const {}}) {
-  final me = (data['personal_information'] as Map?)?['user_id'];
+  final me = (data['personal_information'] as Map?)?['user_id'] ??
+      topicNames['me'];
   final chats = data['messages'] is List
       ? [data]
       : [
@@ -229,7 +231,8 @@ TgChat _parseChat(Map<String, dynamic> chat, String folder, String? me,
               !channel &&
               m['from_id'] != 'channel$id' &&
               (me == null || m['from_id'] != me)
-          ? m['from'] as String?
+          // Tài khoản đã xóa thì bản export không còn tên.
+          ? m['from'] as String? ?? 'Tài khoản đã xóa'
           : null,
       album: albums[m['id']],
       pinned: pinned.contains(m['id']),
@@ -558,6 +561,10 @@ class TelegramImport extends ChangeNotifier {
     return result;
   }
 
+  /// Telegram tự đánh số lại `photo_12@…` mỗi lần xuất.
+  static String _plainName(String name) =>
+      name.replaceFirst(RegExp(r'_\d+@'), '_@');
+
   static List<String> _differences(TgMessage m, Item item, String? channelId,
           String hash, String? replyTo) =>
       [
@@ -567,7 +574,8 @@ class TelegramImport extends ChangeNotifier {
             : item.text != m.text)
           'khác nội dung',
         if (!item.createdAt.isAtSameMomentAs(m.at)) 'khác giờ gửi',
-        if (m.file != null && item.name != m.fileName) 'khác tên file',
+        if (m.file != null && _plainName(item.name) != _plainName(m.fileName!))
+          'khác tên file',
         if (m.file != null && item.size != m.size) 'khác dung lượng',
         if (item.hash != null && item.hash != hash) 'khác dữ liệu',
         if (item.replyTo != replyTo) 'sai tin được trả lời',

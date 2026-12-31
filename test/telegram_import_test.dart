@@ -184,6 +184,19 @@ void main() {
     expect(job.problems, hasLength(1)); // tin mất và trả lời đã được bù
   });
 
+  test('bản export một nhóm: nhận ra tin của mình nhờ mã người dùng', () {
+    final chat = parseTelegramExport({
+      'type': 'private_supergroup', 'id': 5, 'name': 'Nhóm',
+      'messages': [
+        msg(1, 100, {'text': 'của tôi'}),
+        msg(2, 200, {'text': 'của Lan', 'from': 'Lan', 'from_id': 'user2'}),
+        msg(3, 300, {'text': 'ẩn', 'from': null, 'from_id': 'user3'}),
+      ],
+    }, '.', topicNames: {'me': 1}).single;
+    expect(chat.messages.map((m) => m.incoming), [false, true, true]);
+    expect(chat.messages.last.text, contains('Tài khoản đã xóa'));
+  });
+
   test('phần chung có tên riêng, chủ đề thiếu tin tạo', () {
     final chat = parseTelegramExport({
       'type': 'private_supergroup', 'id': 5, 'name': 'Nhóm',
