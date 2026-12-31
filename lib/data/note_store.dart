@@ -25,7 +25,8 @@ class UploadSource {
 
 abstract class NoteStore {
   Future<List<Channel>> channels();
-  Future<Channel> createChannel(String name, String emoji);
+  Future<Channel> createChannel(String name, String emoji,
+      {String? importId});
 
   /// Lưu tên, biểu tượng, ghim, lưu trữ và thư mục của [channel].
   Future<Channel> updateChannel(Channel channel);
@@ -45,13 +46,23 @@ abstract class NoteStore {
   /// null nếu mục đã bị xóa.
   Future<Item?> item(String id);
 
-  Future<Item> addNote(String channelId, String text, {String? replyTo});
+  Future<Item> addNote(String channelId, String text,
+      {String? replyTo,
+      DateTime? createdAt,
+      String? importId,
+      bool pinned = false});
+
+  /// Mục mang [importId] trong kênh; null nếu chưa có.
+  Future<Item?> findImported(String channelId, String importId);
   Future<Item> upload(
     String channelId,
     UploadSource source, {
     String caption = '',
     String? replyTo,
     String? albumId,
+    DateTime? createdAt,
+    String? importId,
+    bool pinned = false,
     void Function(int sent)? onProgress,
     bool Function()? isCancelled,
   });

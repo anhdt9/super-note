@@ -9,6 +9,7 @@ import 'config.dart';
 import 'data/demo_store.dart';
 import 'data/drive_store.dart';
 import 'data/note_store.dart';
+import 'data/telegram_import.dart';
 import 'platform/audio_player.dart';
 import 'platform/file_actions.dart';
 import 'prefs.dart';
@@ -82,6 +83,8 @@ class _GateState extends State<Gate> {
 
   Future<void> _signOut(Session session) async {
     AudioController.instance.stop();
+    TelegramImport.current?.stop();
+    TelegramImport.current = null;
     await session.signOut();
     await Prefs.instance.clearPrivate();
     await clearLocalFiles();

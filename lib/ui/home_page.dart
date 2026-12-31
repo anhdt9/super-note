@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/google_auth.dart';
 import '../data/feed.dart';
 import '../data/models.dart';
 import '../data/note_store.dart';
+import '../data/telegram_import.dart';
 import '../data/uploads.dart';
 import '../platform/share_in.dart';
 import '../prefs.dart';
@@ -130,11 +132,14 @@ class _HomePageState extends State<HomePage> {
       final ids = {for (final c in _channels ?? <Channel>[]) c.id};
       final missing = ids.where((id) =>
           !found.containsKey(id) && (force || !_latestChecked.contains(id)));
-      await Future.wait([
-        for (final id in missing)
-          widget.store.items(channelId: id, limit: 1).then(
-              (page) => found[id] = page.items.firstOrNull)
-      ]);
+      // Chia nhỏ để hàng trăm kênh không vượt giới hạn tốc độ của Drive.
+      for (final group in missing.toList().slices(10)) {
+        await Future.wait([
+          for (final id in group)
+            widget.store.items(channelId: id, limit: 1).then(
+                (page) => found[id] = page.items.firstOrNull)
+        ]);
+      }
       if (!mounted) return;
       setState(() {
         _latest.addAll(found);
@@ -394,8 +399,12 @@ class _HomePageState extends State<HomePage> {
                       builder: (_) => SettingsPage(
                           store: widget.store,
                           account: widget.account,
+                          onExpired: widget.onExpired,
                           onSignOut: _signOut))).then((_) {
-                if (mounted) setState(() {});
+                if (!mounted) return;
+                setState(() {});
+                // Có thể vừa nhập thêm kênh.
+                if (TelegramImport.current != null) _load();
               }),
               icon: const Icon(Icons.settings_outlined),
             ),

@@ -1,0 +1,127 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:super_note/data/demo_store.dart';
+import 'package:super_note/data/models.dart';
+import 'package:super_note/data/telegram_import.dart';
+
+Map<String, dynamic> msg(int id, int time, Map<String, dynamic> extra) => {
+      'id': id, 'type': 'message', 'date': '2020-01-01T00:00:00',
+      'date_unixtime': '$time', 'from': 'Tôi', 'from_id': 'user1',
+      'text': '', ...extra,
+    };
+
+final export = {
+  'personal_information': {'user_id': 1},
+  'chats': {
+    'list': [
+      {
+        'type': 'saved_messages', 'id': 1,
+        'messages': [
+          msg(1, 1000, {'text_entities': [
+            {'type': 'bold', 'text': 'Đậm'},
+            {'type': 'plain', 'text': ' xem '},
+            {'type': 'text_link', 'text': 'đây', 'href': 'https://a.b'},
+          ]}),
+          msg(2, 1000, {'text': 'trả lời', 'reply_to_message_id': 1}),
+          msg(3, 2000, {'photo': 'photos/a.jpg', 'text': 'chú thích'}),
+          msg(4, 2000, {'photo': 'photos/b.jpg'}),
+          msg(5, 3000, {'file': 'voice/v.ogg', 'media_type': 'voice_message',
+              'mime_type': 'audio/ogg', 'duration_seconds': 7}),
+          msg(6, 4000, {'file': '(File not included. Change data exporting settings to download.)',
+              'file_name': 'to.zip'}),
+          msg(7, 5000, {'file': '../../bi-mat.txt'}),
+          msg(8, 6000, {'location_information': {'latitude': 1.5, 'longitude': 2.5}}),
+          {'id': 9, 'type': 'service', 'date': '2020-01-01T00:00:00', 'action': 'pin_message', 'message_id': 1},
+        ],
+      },
+      {
+        'type': 'personal_chat', 'id': 2, 'name': 'Lan',
+        'messages': [
+          msg(1, 10, {'text': 'chào', 'from': 'Lan', 'from_id': 'user2'}),
+          msg(2, 20, {'text': 'ừ'}),
+        ],
+      },
+      {'type': 'personal_chat', 'id': 3, 'name': 'Trống', 'messages': <Object>[]},
+    ]
+  }
+};
+
+class FlakyStore extends DemoStore {
+  FlakyStore() : super(seed: false);
+  int calls = 0;
+
+  @override
+  Future<Item> addNote(String channelId, String text,
+      {String? replyTo, DateTime? createdAt, String? importId, bool pinned = false}) async {
+    final item = await super.addNote(channelId, text, replyTo: replyTo,
+        createdAt: createdAt, importId: importId, pinned: pinned);
+    // Drive đã nhận nhưng phản hồi bị mất.
+    if (++calls == 1) throw http.ClientException('đứt mạng');
+    return item;
+  }
+}
+
+void main() {
+  late Directory dir;
+  setUp(() async {
+    TelegramImport.firstPause = Duration.zero;
+    dir = await Directory.systemTemp.createTemp('tg_test');
+    Future<void> write(String name, List<int> bytes) =>
+        File(p.join(dir.path, name)).create(recursive: true).then((f) => f.writeAsBytes(bytes));
+    await write('photos/a.jpg', [1]);
+    await write('photos/b.jpg', [2, 2]);
+    await write('voice/v.ogg', [3, 3, 3]);
+    await write('result.json', utf8.encode(jsonEncode(export)));
+  });
+  tearDown(() => dir.delete(recursive: true));
+
+  test('đọc đúng chữ, media, album, ghim, người gửi', () async {
+    final chats = await readTelegramExport(dir.path);
+    expect(chats.map((c) => c.name), ['Tin nhắn đã lưu', 'Lan']);
+    final m = chats[0].messages;
+    expect(m[0].text, '**Đậm** xem đây (https://a.b)');
+    expect((m[0].pinned, m[1].pinned), (true, false));
+    expect(m[1].at.isAfter(m[0].at), isTrue);
+    expect(m[2].album, isNotNull);
+    expect(m[3].album, m[2].album);
+    expect((m[4].kind, m[4].duration, m[4].album), (ItemKind.voice, const Duration(seconds: 7), null));
+    expect(m[5].text, contains('to.zip'));
+    expect(m[6].file, isNull, reason: 'không đọc file ngoài thư mục export');
+    expect(m[7].text, contains('q=1.5,2.5'));
+    expect(chats[0].missing, 2);
+    expect(chats[1].messages.map((m) => m.text), ['**Lan**\nchào', 'ừ']);
+  });
+
+  test('nhập lên kho, chạy lại không trùng', () async {
+    final store = DemoStore(seed: false);
+    final chats = await readTelegramExport(dir.path);
+    final first = TelegramImport(store, chats);
+    await first.run();
+    expect((first.error, first.done, first.failed, first.finished), (null, 10, 0, true));
+    await TelegramImport(store, chats).run();
+    final channels = await store.channels();
+    expect(channels, hasLength(2));
+    final items = (await store.items(channelId: channels[0].id)).items.reversed.toList();
+    expect(items, hasLength(8));
+    expect(items[0].pinned, isTrue);
+    expect(items[1].replyTo, items[0].id);
+    expect(items[2].createdAt, DateTime.fromMillisecondsSinceEpoch(2000 * 1000));
+    expect((items[2].text, items[2].name, items[3].size), ('chú thích', 'a.jpg', 2));
+  });
+
+  test('mất phản hồi giữa chừng: thử lại mà không tạo bản thứ hai', () async {
+    final store = FlakyStore();
+    final job = TelegramImport(store, [(await readTelegramExport(dir.path))[1]]);
+    await job.run();
+    expect((job.done, job.failed), (2, 0));
+    expect((await store.items()).items, hasLength(2));
+  });
+
+  test('chọn nhầm thư mục thì báo rõ', () {
+    expect(readTelegramExport(p.join(dir.path, 'photos')), throwsFormatException);
+  });
+}

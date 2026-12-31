@@ -72,6 +72,9 @@ flutter build web --dart-define-from-file=config.json
 
 iOS và macOS phải build trên máy Mac (`flutter build ipa`, `flutter build macos`, cùng tham số trên).
 
+Nhập từ Telegram (bản Windows/macOS): xuất dữ liệu bằng Telegram Desktop ở dạng JSON,
+rồi vào Cài đặt > Nhập từ Telegram. Dừng giữa chừng rồi chạy lại không bị trùng.
+
 File đã tải (ảnh, video tới 50 MB, tệp đã mở) được giữ trong thư mục đệm riêng của app,
 tối đa 2 GB, tự bỏ file lâu không mở. Xem và xóa trong Cài đặt; đăng xuất cũng xóa sạch.
 

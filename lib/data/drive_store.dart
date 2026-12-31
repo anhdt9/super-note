@@ -31,6 +31,7 @@ class DriveStore implements NoteStore {
   static const _reply = 'replyTo';
   static const _album = 'album';
   static const _duration = 'duration';
+  static const _import = 'importId';
 
   /// Mỗi thư mục/nhãn là một property riêng, vì Drive giới hạn 124 byte
   /// cho mỗi property và chỉ lọc được theo giá trị khớp hoàn toàn.
@@ -115,16 +116,22 @@ class DriveStore implements NoteStore {
       emoji: f.properties?[_emoji] ?? '📁',
       pinned: f.properties?[_pinned] == '1',
       archived: f.properties?[_archived] == '1',
+      importId: f.properties?[_import],
       folders: _withPrefix(f.properties, _folderPrefix));
 
   @override
-  Future<Channel> createChannel(String name, String emoji) async =>
+  Future<Channel> createChannel(String name, String emoji,
+          {String? importId}) async =>
       _toChannel(await _api.files.create(
         drive.File(
           name: name,
           mimeType: _folder,
           parents: [await _rootId()],
-          properties: {_type: 'channel', _emoji: emoji},
+          properties: {
+            _type: 'channel',
+            _emoji: emoji,
+            _import: ?importId,
+          },
         ),
         $fields: 'id,name,properties',
       ));
@@ -194,6 +201,17 @@ class DriveStore implements NoteStore {
     }
   }
 
+  @override
+  Future<Item?> findImported(String channelId, String importId) async {
+    final page = await _api.files.list(
+      q: "trashed=false and '${escape(channelId)}' in parents "
+          'and ${_has(_import, importId)}',
+      pageSize: 1,
+      $fields: 'files($_fields)',
+    );
+    return page.files?.map(toItem).firstOrNull;
+  }
+
   static Item toItem(drive.File f) {
     final mime = f.mimeType ?? 'application/octet-stream';
     final kindName = f.properties?[_kind];
@@ -220,6 +238,7 @@ class DriveStore implements NoteStore {
           : null,
       replyTo: f.properties?[_reply],
       albumId: f.properties?[_album],
+      importId: f.properties?[_import],
       pinned: f.properties?[_pinned] == '1',
       tags: _withPrefix(f.properties, _tagPrefix),
       duration: switch (int.tryParse(f.properties?[_duration] ?? '')) {
@@ -251,11 +270,19 @@ class DriveStore implements NoteStore {
 
   @override
   Future<Item> addNote(String channelId, String text,
-      {String? replyTo}) async {
+      {String? replyTo,
+      DateTime? createdAt,
+      String? importId,
+      bool pinned = false}) async {
     final metadata = _noteMetadata(text)
       ..parents = [channelId]
-      ..mimeType = 'text/plain';
-    if (replyTo != null) metadata.properties![_reply] = replyTo;
+      ..mimeType = 'text/plain'
+      ..createdTime = createdAt?.toUtc();
+    metadata.properties!.addAll({
+      _reply: ?replyTo,
+      _import: ?importId,
+      if (pinned) _pinned: '1',
+    });
     return toItem(await _api.files.create(
       metadata,
       uploadMedia: _noteMedia(text),
@@ -270,6 +297,9 @@ class DriveStore implements NoteStore {
     String caption = '',
     String? replyTo,
     String? albumId,
+    DateTime? createdAt,
+    String? importId,
+    bool pinned = false,
     void Function(int sent)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -279,11 +309,14 @@ class DriveStore implements NoteStore {
         description: caption,
         parents: [channelId],
         mimeType: source.mimeType,
+        createdTime: createdAt?.toUtc(),
         properties: {
           _type: 'item',
           _kind: source.effectiveKind.name,
           _reply: ?replyTo,
           _album: ?albumId,
+          _import: ?importId,
+          if (pinned) _pinned: '1',
           if (source.duration != null)
             _duration: '${source.duration!.inMilliseconds}',
         },
@@ -365,6 +398,7 @@ class DriveStore implements NoteStore {
     final leftovers = <String, String?>{
       if (fresh.pinned) _pinned: null,
       if (fresh.replyTo != null) _reply: null,
+      if (fresh.importId != null) _import: null,
       if (albumId == null && fresh.albumId != null) _album: null,
     };
     return leftovers.isEmpty ? fresh : _setProperties(fresh.id, leftovers);

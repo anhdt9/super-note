@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,14 +7,17 @@ import '../data/note_store.dart';
 import '../platform/file_actions.dart';
 import '../prefs.dart';
 import 'lock_gate.dart';
+import 'telegram_import_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage(
       {super.key,
       required this.store,
       required this.account,
+      required this.onExpired,
       required this.onSignOut});
   final NoteStore store;
+  final VoidCallback onExpired;
   final String account;
   final Future<void> Function() onSignOut;
 
@@ -100,6 +104,22 @@ class _SettingsPageState extends State<SettingsPage> {
                       trailing: TextButton(
                           onPressed: _clearCache, child: const Text('Xóa')),
                     ),
+                  ),
+                // Bản export của Telegram chỉ tạo được trên máy tính.
+                if (!kIsWeb &&
+                    const {TargetPlatform.windows, TargetPlatform.macOS}
+                        .contains(defaultTargetPlatform))
+                  ListTile(
+                    leading: const Icon(Icons.move_to_inbox_outlined),
+                    title: const Text('Nhập từ Telegram'),
+                    subtitle: const Text(
+                        'Giữ nguyên kênh, ngày giờ, chú thích, trả lời, ghim và tệp'),
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                            builder: (_) => TelegramImportPage(
+                                store: widget.store,
+                                onExpired: widget.onExpired))),
                   ),
                 _title('Giao diện'),
                 Padding(

@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   deploy:
+    # Bỏ qua cho tới khi đã khai báo client Web trong Settings > Variables.
+    if: vars.CLIENT_ID_WEB != ''
     runs-on: ubuntu-latest
     environment:
       name: github-pages

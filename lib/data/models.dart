@@ -35,8 +35,12 @@ class Channel {
     this.pinned = false,
     this.archived = false,
     this.folders = const {},
+    this.importId,
   });
   final String id, name, emoji;
+
+  /// Mã cuộc trò chuyện gốc nếu kênh được nhập từ app khác.
+  final String? importId;
   final bool pinned, archived;
 
   /// Tên các thư mục (tab) chứa kênh này.
@@ -56,6 +60,7 @@ class Channel {
         pinned: pinned ?? this.pinned,
         archived: archived ?? this.archived,
         folders: folders ?? this.folders,
+        importId: importId,
       );
 }
 
@@ -78,6 +83,7 @@ class Item {
     this.tags = const {},
     this.duration,
     this.hash,
+    this.importId,
   });
 
   final String id, channelId, name, mimeType;
@@ -106,6 +112,9 @@ class Item {
 
   /// Mã băm nội dung, đổi khi file bị sửa; null nếu không biết.
   final String? hash;
+
+  /// Mã tin nhắn gốc nếu được nhập từ app khác.
+  final String? importId;
 }
 
 class ItemPage {

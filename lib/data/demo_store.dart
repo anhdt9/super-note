@@ -57,9 +57,9 @@ class DemoStore implements NoteStore {
   final _trash = <String>{};
   var _next = 0;
 
-  String _channel(String name, String emoji) {
+  String _channel(String name, String emoji, [String? importId]) {
     final id = 'c${_next++}';
-    _channels[id] = Channel(id: id, name: name, emoji: emoji);
+    _channels[id] = Channel(id: id, name: name, emoji: emoji, importId: importId);
     return id;
   }
 
@@ -79,7 +79,9 @@ class DemoStore implements NoteStore {
       DateTime? at,
       String? replyTo,
       String? albumId,
-      Duration? duration}) {
+      Duration? duration,
+      String? importId,
+      bool pinned = false}) {
     final id = 'i${_next++}';
     _content[id] = Uint8List.fromList(bytes);
     return _items[id] = Item(
@@ -94,6 +96,8 @@ class DemoStore implements NoteStore {
       replyTo: replyTo,
       albumId: albumId,
       duration: duration,
+      importId: importId,
+      pinned: pinned,
     );
   }
 
@@ -117,6 +121,7 @@ class DemoStore implements NoteStore {
         replyTo: item.replyTo,
         albumId: item.albumId,
         duration: item.duration,
+        importId: item.importId,
         pinned: pinned ?? item.pinned,
         tags: tags ?? item.tags,
       );
@@ -126,8 +131,15 @@ class DemoStore implements NoteStore {
       _channels.values.where((c) => !_trash.contains(c.id)).toList();
 
   @override
-  Future<Channel> createChannel(String name, String emoji) async =>
-      _channels[_channel(name, emoji)]!;
+  Future<Channel> createChannel(String name, String emoji,
+          {String? importId}) async =>
+      _channels[_channel(name, emoji, importId)]!;
+
+  @override
+  Future<Item?> findImported(String channelId, String importId) async =>
+      _items.values
+          .where((i) => i.channelId == channelId && i.importId == importId)
+          .firstOrNull;
 
   @override
   Future<Channel> updateChannel(Channel channel) async =>
@@ -170,9 +182,16 @@ class DemoStore implements NoteStore {
 
   @override
   Future<Item> addNote(String channelId, String text,
-          {String? replyTo}) async =>
+      {String? replyTo,
+      DateTime? createdAt,
+      String? importId,
+      bool pinned = false}) async =>
       _put(channelId, noteTitle(text), utf8.encode(text), 'text/plain', text,
-          kind: ItemKind.fromText(text), replyTo: replyTo);
+          kind: ItemKind.fromText(text),
+          replyTo: replyTo,
+          at: createdAt,
+          importId: importId,
+          pinned: pinned);
 
   @override
   Future<Item> upload(
@@ -181,6 +200,9 @@ class DemoStore implements NoteStore {
     String caption = '',
     String? replyTo,
     String? albumId,
+    DateTime? createdAt,
+    String? importId,
+    bool pinned = false,
     void Function(int sent)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -192,7 +214,10 @@ class DemoStore implements NoteStore {
         kind: source.effectiveKind,
         replyTo: replyTo,
         albumId: albumId,
-        duration: source.duration);
+        duration: source.duration,
+        at: createdAt,
+        importId: importId,
+        pinned: pinned);
   }
 
   @override
