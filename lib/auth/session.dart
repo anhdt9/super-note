@@ -11,6 +11,8 @@ class Session extends ChangeNotifier {
     required this.auth,
     required this.fetchEmail,
     this.owner = AppConfig.ownerEmail,
+    this.wasVerified,
+    this.onVerified,
   });
 
   final GoogleAuth auth;
@@ -18,6 +20,11 @@ class Session extends ChangeNotifier {
   /// Hỏi Google email của token hiện tại (không tin dữ liệu lưu trên máy).
   final Future<String> Function() fetchEmail;
   final String owner;
+
+  /// Phiên đã lưu từng được Google xác nhận trên máy này: vào app ngay (cả khi
+  /// mất mạng) rồi hỏi lại Google sau.
+  final bool Function()? wasVerified;
+  final void Function(bool verified)? onVerified;
 
   SessionStatus status = SessionStatus.starting;
   String? error;
@@ -31,6 +38,10 @@ class Session extends ChangeNotifier {
     _set(SessionStatus.starting);
     try {
       if (!await auth.restore()) return _set(SessionStatus.signedOut);
+      if (wasVerified?.call() ?? false) {
+        _set(SessionStatus.signedIn);
+        return await _verifyLater();
+      }
       await _verify();
     } on SignInRequired catch (e) {
       _set(SessionStatus.signedOut, e.message);
@@ -42,6 +53,18 @@ class Session extends ChangeNotifier {
     }
   }
 
+  Future<void> _verifyLater() async {
+    try {
+      await _verify();
+    } on SignInRequired {
+      markExpired();
+    } on SignInFailed {
+      rethrow;
+    } catch (_) {
+      // Mất mạng: dữ liệu trên máy vẫn xem được, lần mở sau hỏi lại.
+    }
+  }
+
   Future<void> signIn() async {
     if (busy) return;
     final previous = status;
@@ -50,6 +73,8 @@ class Session extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
+      // Có thể sắp chọn tài khoản khác: phải xác nhận lại từ đầu.
+      onVerified?.call(false);
       await auth.signIn();
       await _verify();
     } catch (e) {
@@ -68,7 +93,8 @@ class Session extends ChangeNotifier {
       throw SignInFailed(
           '$email không phải tài khoản chủ. Chỉ $owner được dùng app này.');
     }
-    _set(SessionStatus.signedIn);
+    onVerified?.call(true);
+    if (status != SessionStatus.signedIn) _set(SessionStatus.signedIn);
   }
 
   /// Gọi khi một thao tác gặp [SignInRequired] giữa chừng.

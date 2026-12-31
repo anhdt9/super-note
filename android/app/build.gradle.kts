@@ -1,4 +1,5 @@
 import java.util.Base64
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -16,6 +17,10 @@ val oauthScheme = (project.findProperty("dart-defines") as String?)
     ?.takeIf { it.isNotBlank() }
     ?.split(".")?.reversed()?.joinToString(".")
     ?: "supernote-chua-cau-hinh"
+
+// Khóa phát hành nằm ngoài repo; chưa có thì ký bằng khóa debug.
+val releaseKey = rootProject.file("key.properties").takeIf { it.exists() }
+    ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
     namespace = "com.supernote.super_note"
@@ -43,11 +48,20 @@ android {
         manifestPlaceholders["oauthScheme"] = oauthScheme
     }
 
+    signingConfigs {
+        releaseKey?.let { key ->
+            create("release") {
+                storeFile = file(key.getProperty("storeFile"))
+                storePassword = key.getProperty("storePassword")
+                keyAlias = key.getProperty("keyAlias")
+                keyPassword = key.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKey == null) "debug" else "release")
         }
     }
 }

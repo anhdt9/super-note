@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -106,7 +107,17 @@ class _BubbleFrame extends StatelessWidget {
 }
 
 /// Một dòng tóm tắt, dùng ở danh sách kênh, trả lời và thanh ghim.
-String summaryOf(Item item) {
+String summaryOf(Item item) => _summaries[item] ??= _summaryOf(item);
+
+/// Bỏ ký hiệu định dạng khá tốn, mà danh sách kênh dựng lại thường xuyên.
+final _summaries = Expando<String>();
+
+/// Dòng đầu của chú thích, không kèm ký hiệu định dạng.
+String captionOf(Item item) => _captions[item] ??=
+    plainText(item.body).trim().split('\n').first;
+final _captions = Expando<String>();
+
+String _summaryOf(Item item) {
   final sender = item.sender;
   if (sender != null && item.body.isNotEmpty) {
     return '$sender: ${_summary(item, item.body)}';
@@ -176,6 +187,62 @@ class QuoteStrip extends StatelessWidget {
   }
 }
 
+/// Trích dẫn của mục có mã [id]. Khi hỏi lại thì vẫn hiện nội dung cũ.
+class _Quote extends StatefulWidget {
+  const _Quote({required this.id, required this.resolve, required this.onTap});
+  final String id;
+  final FutureOr<Item?> Function(String id) resolve;
+  final VoidCallback onTap;
+
+  @override
+  State<_Quote> createState() => _QuoteState();
+}
+
+class _QuoteState extends State<_Quote> {
+  Item? _item;
+  bool _known = false;
+  Future<Item?>? _asking;
+
+  @override
+  void initState() {
+    super.initState();
+    _ask();
+  }
+
+  @override
+  void didUpdateWidget(_Quote old) {
+    super.didUpdateWidget(old);
+    if (old.id != widget.id) _known = false;
+    _ask();
+  }
+
+  void _ask() {
+    final found = widget.resolve(widget.id);
+    if (found is! Future<Item?>) {
+      _item = found;
+      _known = true;
+      _asking = null;
+      return;
+    }
+    if (identical(found, _asking)) return;
+    _asking = found;
+    found.then((item) {
+      if (!mounted || !identical(found, _asking)) return;
+      setState(() {
+        _item = item;
+        _known = true;
+      });
+    }, onError: (Object _) {
+      if (identical(found, _asking)) _asking = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => _known
+      ? QuoteStrip(item: _item, onTap: widget.onTap)
+      : const SizedBox(height: 42);
+}
+
 /// Các thao tác trên một mục, do màn hình kênh cung cấp.
 class BubbleCallbacks {
   const BubbleCallbacks({
@@ -193,7 +260,7 @@ class BubbleCallbacks {
   final void Function(Item, String) toggleTag;
   final void Function(Item, int) toggleTask;
   final void Function(String id) jumpTo;
-  final Future<Item?> Function(String id) resolve;
+  final FutureOr<Item?> Function(String id) resolve;
 }
 
 /// Một mục, hoặc một album (các ảnh/video gửi cùng lúc, cũ trước).
@@ -316,15 +383,10 @@ class ItemBubble extends StatelessWidget {
         if (replyTo != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 7, 8, 0),
-            child: FutureBuilder(
-              future: on.resolve(replyTo),
-              builder: (context, snapshot) =>
-                  snapshot.connectionState != ConnectionState.done
-                      ? const SizedBox(height: 42)
-                      : QuoteStrip(
-                          item: snapshot.data,
-                          onTap: () => on.jumpTo(replyTo)),
-            ),
+            child: _Quote(
+                id: replyTo,
+                resolve: on.resolve,
+                onTap: () => on.jumpTo(replyTo)),
           ),
         if (media != null) ...[
           if (showSender || replyTo != null) const SizedBox(height: 6),
@@ -624,70 +686,181 @@ class UploadBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final failed = task.error != null;
+    final source = task.source;
+    final state = failed
+        ? 'Lỗi: ${task.error}'
+        : task.waiting
+            ? 'Đang chờ mạng…'
+            : null;
+    final buttons = [
+      if (failed)
+        IconButton(
+            tooltip: 'Thử lại',
+            onPressed: onRetry,
+            icon: const Icon(AppIcons.arrowsClockwise)),
+      if (source != null || state != null)
+        IconButton(
+            tooltip: 'Hủy', onPressed: onCancel, icon: const Icon(AppIcons.x)),
+    ];
+    if (source == null) {
+      return _BubbleFrame(
+        shape: shape,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(11, 6, 9, 5),
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DefaultTextStyle.merge(
+                    style:
+                        TextStyle(fontSize: isMobile ? 16 : 14.5, height: 1.3),
+                    child: FormattedText(task.text,
+                        trailing: failed
+                            ? null
+                            : Icon(AppIcons.clock,
+                                size: 13, color: TgColors.of(context).meta)),
+                  ),
+                  if (state != null)
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Flexible(
+                          child: Text(state,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  color: failed
+                                      ? scheme.error
+                                      : TgColors.of(context).meta))),
+                      ...buttons,
+                    ]),
+                ]),
+          ),
+        ),
+      );
+    }
     return _BubbleFrame(
       shape: shape,
-      child: SizedBox(width: 330, child: ListTile(
-        leading: failed
-            ? Icon(AppIcons.warningCircle,
-                color: Theme.of(context).colorScheme.error)
-            : CircularProgressIndicator(
-                value: task.sent == 0 || task.progress == 1
-                    ? null
-                    : task.progress),
-        title: Text(task.source.name,
-            maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(failed
-            ? 'Lỗi: ${task.error}'
-            : '${formatSize(task.sent)} / ${formatSize(task.source.size)}'),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (failed)
-            IconButton(
-                tooltip: 'Thử lại',
-                onPressed: onRetry,
-                icon: const Icon(AppIcons.arrowsClockwise)),
-          IconButton(
-              tooltip: 'Hủy', onPressed: onCancel, icon: const Icon(AppIcons.x)),
-        ]),
-      )),
+      child: SizedBox(
+        width: 330,
+        // Chỉ bong bóng này dựng lại theo tiến độ.
+        child: ValueListenableBuilder(
+          valueListenable: task.sent,
+          builder: (context, sent, _) => ListTile(
+            leading: failed
+                ? Icon(AppIcons.warningCircle, color: scheme.error)
+                : CircularProgressIndicator(
+                    value: sent == 0 || task.progress == 1
+                        ? null
+                        : task.progress),
+            title:
+                Text(source.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(state ??
+                '${formatSize(sent)} / ${formatSize(source.size)}'),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: buttons),
+          ),
+        ),
+      ),
     );
   }
 }
 
-/// Giữ vài chục ảnh thu nhỏ gần nhất để cuộn không phải tải lại.
-class _ThumbCache {
-  static const _limit = 80;
-  static final _entries = <String, Future<Uint8List?>>{};
+/// Một lượt tải ảnh thu nhỏ, dùng chung cho mọi nơi đang hiện ảnh đó.
+class ThumbJob {
+  ThumbJob._(this._key, this._load);
+  final String _key;
+  final Future<Uint8List?> Function() _load;
+  final _done = Completer<Uint8List?>();
+  int _users = 0;
+  bool _started = false;
 
-  static Future<Uint8List?> get(NoteStore store, Item item) {
+  Future<Uint8List?> get bytes => _done.future;
+
+  /// Ảnh đã cuộn qua: chưa bắt đầu tải thì bỏ luôn.
+  void release() {
+    if (--_users == 0 && !_started) ThumbQueue._drop(this);
+  }
+}
+
+/// Tải vài ảnh thu nhỏ cùng lúc, ảnh vừa hiện ra trước, và giữ vài chục ảnh gần
+/// nhất để cuộn không phải tải lại.
+abstract final class ThumbQueue {
+  static const parallel = 6;
+  static const _limit = 80;
+  static final _jobs = <String, ThumbJob>{};
+  static final _waiting = <ThumbJob>[];
+  static int _running = 0;
+
+  static ThumbJob get(NoteStore store, Item item) {
     final key = '${identityHashCode(store)}/${item.id}';
-    final cached = _entries.remove(key);
-    if (cached != null) return _entries[key] = cached;
-    final future = loadThumbnail(store, item).then((bytes) {
-      // Video vừa tải lên chưa có ảnh ngay: cho phép hỏi lại lần sau.
-      if (bytes == null) _entries.remove(key);
-      return bytes;
-    }, onError: (Object _) {
-      _entries.remove(key);
-      return null;
-    });
-    _entries[key] = future;
-    if (_entries.length > _limit) _entries.remove(_entries.keys.first);
-    return future;
+    // Lấy ra rồi đặt lại ở cuối: ảnh lâu không dùng nằm đầu.
+    final known = _jobs.remove(key);
+    final job = known ?? ThumbJob._(key, () => loadThumbnail(store, item));
+    _jobs[key] = job;
+    job._users++;
+    if (known == null) {
+      _waiting.add(job);
+      _next();
+      if (_jobs.length > _limit) {
+        final old =
+            _jobs.values.where((j) => j._done.isCompleted).firstOrNull;
+        if (old != null) _jobs.remove(old._key);
+      }
+    }
+    return job;
+  }
+
+  static void _drop(ThumbJob job) {
+    _waiting.remove(job);
+    if (identical(_jobs[job._key], job)) _jobs.remove(job._key);
+    if (!job._done.isCompleted) job._done.complete(null);
+  }
+
+  static void _next() {
+    while (_running < parallel && _waiting.isNotEmpty) {
+      final job = _waiting.removeLast().._started = true;
+      _running++;
+      job._load().then((bytes) => bytes, onError: (Object _) => null).then(
+          (bytes) {
+        _running--;
+        // Lỗi, hoặc video vừa tải lên chưa có ảnh: cho phép hỏi lại lần sau.
+        if (bytes == null && identical(_jobs[job._key], job)) {
+          _jobs.remove(job._key);
+        }
+        job._done.complete(bytes);
+        _next();
+      });
+    }
   }
 }
 
 class MediaThumb extends StatefulWidget {
-  const MediaThumb({super.key, required this.item, required this.store});
+  const MediaThumb(
+      {super.key,
+      required this.item,
+      required this.store,
+      this.contained = false});
   final Item item;
   final NoteStore store;
+
+  /// Hiện trọn ảnh trên nền trong suốt, dùng trong lúc chờ ảnh gốc.
+  final bool contained;
 
   @override
   State<MediaThumb> createState() => _PreviewState();
 }
 
 class _PreviewState extends State<MediaThumb> {
-  late Future<Uint8List?> _bytes = _ThumbCache.get(widget.store, widget.item);
+  late ThumbJob _job = ThumbQueue.get(widget.store, widget.item);
+
+  @override
+  void initState() {
+    super.initState();
+    _job;
+  }
 
   @override
   void didUpdateWidget(MediaThumb old) {
@@ -695,17 +868,30 @@ class _PreviewState extends State<MediaThumb> {
     final gotThumbnail =
         old.item.thumbnailUrl == null && widget.item.thumbnailUrl != null;
     if (old.item.id != widget.item.id || gotThumbnail) {
-      _bytes = _ThumbCache.get(widget.store, widget.item);
+      final previous = _job;
+      _job = ThumbQueue.get(widget.store, widget.item);
+      previous.release();
     }
   }
 
   @override
+  void dispose() {
+    _job.release();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final placeholder = Center(child: Icon(kindIcon(widget.item.kind), size: 48));
+    final contained = widget.contained;
+    final placeholder = contained
+        ? const SizedBox.shrink()
+        : Center(child: Icon(kindIcon(widget.item.kind), size: 48));
     return ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      color: contained
+          ? Colors.transparent
+          : Theme.of(context).colorScheme.surfaceContainerHighest,
       child: FutureBuilder(
-        future: _bytes,
+        future: _job.bytes,
         builder: (context, snapshot) {
           final bytes = snapshot.data;
           return Stack(fit: StackFit.expand, children: [
@@ -713,7 +899,7 @@ class _PreviewState extends State<MediaThumb> {
               placeholder
             else
               Image.memory(bytes,
-                  fit: BoxFit.cover,
+                  fit: contained ? BoxFit.contain : BoxFit.cover,
                   cacheWidth: 920,
                   gaplessPlayback: true,
                   errorBuilder: (_, _, _) => placeholder),

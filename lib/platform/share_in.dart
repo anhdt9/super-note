@@ -19,7 +19,7 @@ Future<List<UploadSource>> _sources(List? files) async => [
       for (final f in (files ?? const []).cast<Map>())
         ...(await toSources([
           XFile(f['path'] as String, mimeType: f['mime'] as String?)
-        ], name: f['name'] as String))
+        ], name: f['name'] as String, temporary: true))
     ];
 
 /// Chọn file trên Android với đúng tên gốc; [types] rỗng là mọi loại.

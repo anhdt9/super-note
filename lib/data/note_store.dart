@@ -11,6 +11,8 @@ class UploadSource {
     required this.open,
     this.kind,
     this.duration,
+    this.path,
+    this.temporary = false,
   });
   final String name, mimeType;
   final int size;
@@ -20,7 +22,25 @@ class UploadSource {
   final ItemKind? kind;
   final Duration? duration;
 
+  /// File trên máy, để gửi tiếp sau khi mở lại app; null nếu chỉ có trong bộ nhớ.
+  final String? path;
+
+  /// Bản sao do app tạo ra, xóa được sau khi gửi xong.
+  final bool temporary;
+
   ItemKind get effectiveKind => kind ?? ItemKind.fromMime(mimeType);
+
+  Map<String, Object?>? toJson() => path == null
+      ? null
+      : {
+          'path': path,
+          'name': name,
+          'size': size,
+          'mime': mimeType,
+          'kind': ?kind?.name,
+          'ms': ?duration?.inMilliseconds,
+          if (temporary) 'temp': true,
+        };
 }
 
 abstract class NoteStore {
@@ -33,7 +53,8 @@ abstract class NoteStore {
   Future<Channel> updateChannel(Channel channel);
   Future<void> deleteChannel(String id);
 
-  /// [channelId] null nghĩa là tìm trong mọi kênh.
+  /// [channelId] null nghĩa là tìm trong mọi kênh. [before]: chỉ lấy từ thời
+  /// điểm này trở về trước, tính cả đúng thời điểm đó.
   Future<ItemPage> items({
     String? channelId,
     String query = '',
@@ -41,11 +62,12 @@ abstract class NoteStore {
     String? tag,
     bool pinnedOnly = false,
     String? pageToken,
+    DateTime? before,
     int limit = 50,
   });
 
-  /// null nếu mục đã bị xóa.
-  Future<Item?> item(String id);
+  /// null nếu mục đã bị xóa. [fresh]: hỏi kho gốc, không dùng bản sao trên máy.
+  Future<Item?> item(String id, {bool fresh = false});
 
   Future<Item> addNote(String channelId, String text,
       {String? replyTo,
@@ -90,6 +112,13 @@ abstract class NoteStore {
 
   /// Dung lượng của tài khoản; total null nếu không giới hạn.
   Future<({int used, int? total})> storage();
+}
+
+/// Kho tự biết khi dữ liệu bị đổi ở thiết bị khác.
+abstract interface class LiveStore implements NoteStore {
+  /// id của những kênh và mục vừa đổi.
+  Stream<Set<String>> get changed;
+  Future<void> sync();
 }
 
 Stream<List<int>> trackUpload(

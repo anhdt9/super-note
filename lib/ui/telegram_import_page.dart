@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../auth/google_auth.dart';
 import '../data/models.dart';
+import '../data/cached_store.dart';
 import '../data/note_store.dart';
 import '../data/telegram_import.dart';
 import 'app_icons.dart';
@@ -158,7 +159,12 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
             onPressed: _selected.isEmpty || tooBig
                 ? null
                 : () => _run(TelegramImport(
-                    widget.store, chats.where(_selected.contains).toList())),
+                    // Đọc thẳng Drive để đối chiếu đúng những gì đang nằm trên đó.
+                    switch (widget.store) {
+                      final CachedStore cached => cached.remote,
+                      final store => store,
+                    },
+                    chats.where(_selected.contains).toList())),
             child: const Text('Bắt đầu nhập'),
           ),
         ]),

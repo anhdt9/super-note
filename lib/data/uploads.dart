@@ -1,106 +1,313 @@
-import 'dart:collection';
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../auth/google_auth.dart';
 import 'models.dart';
 import 'note_store.dart';
+import 'retry.dart';
 
 String newAlbumId() =>
     '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
     '${Random().nextInt(1 << 30).toRadixString(36)}';
 
+/// Một ghi chú hoặc một file đang chờ lưu lên Drive.
 class UploadTask {
-  UploadTask(this.channelId, this.source, this.caption,
-      {this.replyTo, this.albumId});
-  final String channelId, caption;
+  UploadTask._(this.id, this.channelId,
+      {this.source,
+      required this.text,
+      this.replyTo,
+      this.albumId,
+      required this.createdAt,
+      this.tried = false});
+
+  /// Gắn vào mục trên Drive, để gửi lại không thành hai bản.
+  final String id;
+  final String channelId;
+
+  /// null: đây là ghi chú, nội dung nằm trong [text].
+  final UploadSource? source;
+
+  /// Nội dung ghi chú, hoặc chú thích của file.
+  final String text;
   final String? replyTo, albumId;
-  final UploadSource source;
-  int sent = 0;
+  final DateTime createdAt;
+
+  /// Đã từng thử gửi: lần sau phải hỏi Drive xem có chưa.
+  bool tried;
+
   bool cancelled = false;
+  bool _running = false;
+  int _failures = 0;
+
+  /// Lỗi cần người dùng bấm thử lại; null khi đang gửi hoặc đang chờ mạng.
   Object? error;
 
-  double? get progress =>
-      source.size == 0 ? null : (sent / source.size).clamp(0, 1).toDouble();
+  /// Mất mạng, sẽ tự gửi lại.
+  bool waiting = false;
+
+  /// Tách riêng để tiến độ không làm dựng lại cả danh sách tin.
+  final sent = ValueNotifier(0);
+
+  double? get progress => (source?.size ?? 0) == 0
+      ? null
+      : (sent.value / source!.size).clamp(0, 1).toDouble();
+
+  Map<String, Object?>? toJson() {
+    final file = source?.toJson();
+    // Ảnh dán từ bộ nhớ tạm không có file nên không giữ qua lần mở sau được.
+    if (source != null && file == null) return null;
+    return {
+      'id': id,
+      'channel': channelId,
+      'text': text,
+      'reply': ?replyTo,
+      'album': ?albumId,
+      'at': createdAt.millisecondsSinceEpoch,
+      'file': ?file,
+    };
+  }
 }
 
-/// Hàng đợi chung cho cả app, nên chuyển kênh không làm đứt việc tải lên.
+/// Nơi giữ hàng đợi qua các lần mở app.
+abstract interface class Outbox {
+  List<Map<String, Object?>> load();
+  void save(List<Map<String, Object?>> tasks);
+
+  /// null nếu file không còn trên máy.
+  Future<UploadSource?> reopen(Map<String, Object?> file);
+}
+
+/// Hàng đợi chung cho cả app, nên chuyển kênh không làm đứt việc gửi.
+/// Ghi chú và file đi hai hàng riêng: file lớn không chặn ghi chú.
 class Uploads extends ChangeNotifier {
-  Uploads(this._store, {required this.onDone, required this.onError});
+  Uploads(this._store,
+      {required this.onDone, required this.onError, this.outbox, this.onDiscard}) {
+    unawaited(_restore());
+  }
 
   final NoteStore _store;
   final void Function(Item) onDone;
   final void Function(Object) onError;
+  final Outbox? outbox;
+
+  /// File đã gửi xong hoặc bị hủy, không cần bản tạm nữa.
+  final void Function(UploadSource)? onDiscard;
+
+  static const _maxFailures = 8;
+  @visibleForTesting
+  static Duration firstPause = const Duration(seconds: 2);
 
   final _tasks = <UploadTask>[];
-  final _waiting = Queue<UploadTask>();
-  bool _running = false;
+  final _busy = <bool>{};
+  final _paused = <bool, Completer<void>>{};
+  bool _disposed = false;
 
   List<UploadTask> forChannel(String id) =>
       _tasks.where((t) => t.channelId == id).toList();
 
-  bool get isActive => _running;
+  bool get hasPending => _tasks.isNotEmpty;
+
+  void addNote(String channelId, String text, {String? replyTo}) =>
+      _add([_task(channelId, text: text, replyTo: replyTo)]);
 
   void add(String channelId, List<UploadSource> sources, String caption,
       {String? replyTo}) {
     // Giống Telegram: từ 2 ảnh/video gửi cùng lúc thì gom thành album.
     final visual = sources.where((s) => s.effectiveKind.isVisual).length;
     final album = visual > 1 ? newAlbumId() : null;
-    for (final (index, source) in sources.indexed) {
-      final task = UploadTask(channelId, source, index == 0 ? caption : '',
-          replyTo: index == 0 ? replyTo : null,
-          albumId: source.effectiveKind.isVisual ? album : null);
-      _tasks.add(task);
-      _waiting.add(task);
+    _add([
+      for (final (index, source) in sources.indexed)
+        _task(channelId,
+            source: source,
+            text: index == 0 ? caption : '',
+            replyTo: index == 0 ? replyTo : null,
+            albumId: source.effectiveKind.isVisual ? album : null)
+    ]);
+  }
+
+  static UploadTask _task(String channelId,
+          {UploadSource? source,
+          required String text,
+          String? replyTo,
+          String? albumId}) =>
+      UploadTask._('gui/${newAlbumId()}', channelId,
+          source: source,
+          text: text,
+          replyTo: replyTo,
+          albumId: albumId,
+          createdAt: DateTime.now());
+
+  void _add(List<UploadTask> tasks) {
+    _tasks.addAll(tasks);
+    _changed();
+    _run(true);
+    _run(false);
+  }
+
+  Future<void> _restore() async {
+    final saved = outbox?.load() ?? const [];
+    if (saved.isEmpty) return;
+    final tasks = <UploadTask>[];
+    for (final t in saved) {
+      final file = t['file'] as Map<String, Object?>?;
+      final source = file == null ? null : await outbox!.reopen(file);
+      if (file != null && source == null) continue;
+      tasks.add(UploadTask._(t['id']! as String, t['channel']! as String,
+          source: source,
+          text: t['text']! as String,
+          replyTo: t['reply'] as String?,
+          albumId: t['album'] as String?,
+          createdAt: DateTime.fromMillisecondsSinceEpoch(t['at']! as int),
+          tried: true));
     }
+    if (_disposed) return;
+    _tasks.insertAll(0, tasks);
+    _changed();
+    _run(true);
+    _run(false);
+  }
+
+  void _changed() {
+    if (_disposed) return;
+    outbox?.save([for (final t in _tasks) ?t.toJson()]);
     notifyListeners();
-    _run();
   }
 
   void retry(UploadTask task) {
     task
       ..error = null
-      ..sent = 0;
-    _waiting.add(task);
-    notifyListeners();
-    _run();
+      .._failures = 0
+      ..sent.value = 0;
+    _changed();
+    _wakeLane(task.source == null);
+    _run(task.source == null);
+  }
+
+  /// Có mạng trở lại: gửi tiếp ngay những gì đang chờ.
+  void wake() {
+    for (final task in _tasks) {
+      final e = task.error;
+      if (e != null && (isTemporaryError(e) || e is SignInRequired)) {
+        task
+          ..error = null
+          .._failures = 0;
+      }
+    }
+    for (final notes in [true, false]) {
+      _wakeLane(notes);
+      _run(notes);
+    }
+  }
+
+  void _wakeLane(bool notes) {
+    final pause = _paused[notes];
+    if (pause != null && !pause.isCompleted) pause.complete();
   }
 
   void cancel(UploadTask task) {
     task.cancelled = true;
-    _waiting.remove(task);
     _tasks.remove(task);
-    notifyListeners();
+    if (!task._running) _discard(task);
+    _changed();
   }
 
-  Future<void> _run() async {
-    if (_running) return;
-    _running = true;
-    while (_waiting.isNotEmpty) {
-      final task = _waiting.removeFirst();
-      try {
-        final item = await _store.upload(
-          task.channelId,
-          task.source,
-          caption: task.caption,
-          replyTo: task.replyTo,
-          albumId: task.albumId,
-          onProgress: (sent) {
-            task.sent = sent;
-            notifyListeners();
-          },
-          isCancelled: () => task.cancelled,
-        );
-        _tasks.remove(task);
-        onDone(item);
-      } catch (e) {
-        if (!task.cancelled) {
-          task.error = e;
-          onError(e);
-        }
-      }
-      notifyListeners();
+  void _discard(UploadTask task) {
+    final source = task.source;
+    if (source != null) onDiscard?.call(source);
+  }
+
+  Future<Item> _send(UploadTask task) async {
+    if (task.tried) {
+      final done = await _store.findImported(task.channelId, task.id);
+      if (done != null) return done;
     }
-    _running = false;
+    // Gửi ngay thì để Drive tự ghi giờ; gửi trễ thì giữ giờ lúc bấm gửi.
+    final late = DateTime.now().difference(task.createdAt) >
+        const Duration(seconds: 20);
+    task.tried = true;
+    final source = task.source;
+    return source == null
+        ? _store.addNote(task.channelId, task.text,
+            replyTo: task.replyTo,
+            importId: task.id,
+            createdAt: late ? task.createdAt : null)
+        : _store.upload(task.channelId, source,
+            caption: task.text,
+            replyTo: task.replyTo,
+            albumId: task.albumId,
+            importId: task.id,
+            createdAt: late ? task.createdAt : null,
+            onProgress: (sent) {
+              if (!_disposed) task.sent.value = sent;
+            },
+            isCancelled: () => task.cancelled || _disposed);
+  }
+
+  Future<void> _run(bool notes) async {
+    if (!_busy.add(notes)) return;
+    try {
+      while (!_disposed) {
+        final task = _tasks
+            .where((t) => (t.source == null) == notes && t.error == null)
+            .firstOrNull;
+        if (task == null) break;
+        await _one(task, notes);
+      }
+    } finally {
+      _busy.remove(notes);
+    }
+  }
+
+  Future<void> _one(UploadTask task, bool notes) async {
+    task._running = true;
+    try {
+      final item = await _send(task);
+      if (_disposed) return;
+      _tasks.remove(task);
+      if (task.cancelled) {
+        // Hủy khi Drive đã nhận xong: bỏ luôn mục vừa tạo.
+        await _store.delete(item.id);
+      } else {
+        _changed();
+        onDone(item);
+      }
+      _discard(task);
+    } catch (e) {
+      if (task.cancelled) {
+        _discard(task);
+      } else if (!_disposed) {
+        await _failed(task, e, notes);
+      }
+    } finally {
+      task._running = false;
+    }
+  }
+
+  Future<void> _failed(UploadTask task, Object e, bool notes) async {
+    if (!isTemporaryError(e) || ++task._failures >= _maxFailures) {
+      task.error = e;
+      _changed();
+      return onError(e);
+    }
+    task.waiting = true;
+    _changed();
+    final pause = _paused[notes] = Completer<void>();
+    final timer = Timer(firstPause * pow(2, min(task._failures - 1, 5)), () {
+      if (!pause.isCompleted) pause.complete();
+    });
+    await pause.future;
+    timer.cancel();
+    task.waiting = false;
+    if (!_disposed) _changed();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _wakeLane(true);
+    _wakeLane(false);
+    super.dispose();
   }
 }

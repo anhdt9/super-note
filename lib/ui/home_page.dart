@@ -10,13 +10,14 @@ import '../data/note_store.dart';
 import '../data/telegram_import.dart';
 import '../data/telegram_sync.dart';
 import '../data/uploads.dart';
+import '../platform/file_actions.dart';
+import '../platform/outbox.dart';
 import '../platform/share_in.dart';
 import '../prefs.dart';
 import 'app_icons.dart';
 import 'channel_info.dart';
 import 'chat_view.dart';
 import 'dialogs.dart';
-import 'formatted_text.dart';
 import 'item_actions.dart';
 import 'item_bubble.dart';
 import 'lock_gate.dart';
@@ -45,6 +46,47 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+/// Những gì danh sách kênh cần, tính một lần mỗi khi dữ liệu đổi thay vì mỗi
+/// dòng lại quét mọi kênh.
+class _Index {
+  _Index(this.channels, Map<String, Item?> latest) {
+    for (final c in channels) {
+      folders.addAll(c.folders);
+      if (c.parentId case final parent?) (_topics[parent] ??= []).add(c);
+    }
+    for (final c in channels) {
+      var newest = latest[c.id];
+      for (final t in topicsOf(c)) {
+        final item = latest[t.id];
+        if (item != null &&
+            (newest == null || item.createdAt.isAfter(newest.createdAt))) {
+          newest = item;
+        }
+      }
+      _newest[c.id] = newest;
+    }
+  }
+
+  final List<Channel> channels;
+  final folders = <String>{};
+  final _topics = <String, List<Channel>>{};
+  final _newest = <String, Item?>{};
+
+  List<Channel> topicsOf(Channel c) => _topics[c.id] ?? const [];
+  Item? newest(Channel c) => _newest[c.id];
+
+  static final _never = DateTime(1970);
+  List<Channel> sorted(Iterable<Channel> channels) {
+    DateTime last(Channel c) => _newest[c.id]?.createdAt ?? _never;
+    return channels.toList()
+      ..sort((a, b) {
+        if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+        final byTime = last(b).compareTo(last(a));
+        return byTime != 0 ? byTime : a.name.compareTo(b.name);
+      });
+  }
+}
+
 class _HomePageState extends State<HomePage> {
   List<Channel>? _channels;
   Object? _error;
@@ -67,6 +109,39 @@ class _HomePageState extends State<HomePage> {
 
   /// Mục mới nhất của mỗi kênh, để xem trước và sắp xếp.
   final _latest = <String, Item?>{};
+  _Index? _indexCache;
+
+  _Index get _index {
+    final channels = _channels ?? const <Channel>[];
+    final cached = _indexCache;
+    return cached != null && identical(cached.channels, channels)
+        ? cached
+        : _indexCache = _Index(channels, _latest);
+  }
+
+  /// Chỉ dựng lại danh sách kênh, không đụng tới khung chat.
+  final _sideChanged = ValueNotifier(0);
+  void _setLatest(Map<String, Item?> found) {
+    if (!mounted) return;
+    var changed = false;
+    for (final MapEntry(key: id, value: item) in found.entries) {
+      final old = _latest[id];
+      final same = _latest.containsKey(id) &&
+          (old == null ? item == null : item != null && old.sameAs(item));
+      if (same) continue;
+      _latest[id] = item;
+      changed = true;
+    }
+    if (!changed) return;
+    _indexCache = null;
+    _sideChanged.value++;
+  }
+
+  LiveStore? get _live => switch (widget.store) {
+        final LiveStore live => live,
+        _ => null,
+      };
+  Timer? _syncTimer;
   Set<String> _latestChecked = const {};
   final _search = TextEditingController();
   Timer? _debounce;
@@ -81,12 +156,15 @@ class _HomePageState extends State<HomePage> {
       },
       onError: (e) {
         if (e is SignInRequired) widget.onExpired();
-      });
+      },
+      // Bản dùng thử không giữ gì qua lần mở sau.
+      outbox: _live == null ? null : const DeviceOutbox(),
+      onDiscard: discardSource);
   late final _actions = ItemActions(
     store: widget.store,
     channels: () => _sorted(_channels ?? const []),
     onExpired: widget.onExpired,
-    onChanged: () => _loadLatest(force: true),
+    onChanged: _loadLatestOf,
   );
   late final AppLifecycleListener _lifecycle;
 
@@ -94,20 +172,44 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: () {
-      _load();
+      _live == null ? _load() : _sync();
       _takeShared();
     });
     _load().then((_) => _takeShared());
+    if (_live != null) {
+      _uploads; // Gửi tiếp ngay những gì còn chờ từ lần trước.
+      unawaited(cleanTemporary(const DeviceOutbox().paths));
+      _sync();
+      _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        final state = WidgetsBinding.instance.lifecycleState;
+        if (state == null || state == AppLifecycleState.resumed) _sync();
+      });
+    }
     _syncSubs = [
       ?widget.sync?.items.listen((item) {
         if (!_uploaded.isClosed) _uploaded.add(item);
         _onActivity(item);
       }),
       ?widget.sync?.channelsChanged.listen((_) => _load()),
+      ?_live?.changed.listen((_) => _load(force: true)),
     ];
   }
 
   late final List<StreamSubscription<void>> _syncSubs;
+
+  /// Hỏi Drive xem thiết bị khác có đổi gì không.
+  Future<void> _sync() async {
+    try {
+      await _live?.sync();
+      if (!mounted) return;
+      _uploads.wake();
+      if (_channels == null) await _load();
+    } on SignInRequired {
+      if (mounted) widget.onExpired();
+    } catch (_) {
+      // Mất mạng: vẫn xem được dữ liệu trên máy, lần sau hỏi tiếp.
+    }
+  }
 
   @override
   void dispose() {
@@ -116,6 +218,8 @@ class _HomePageState extends State<HomePage> {
       sub.cancel();
     }
     _debounce?.cancel();
+    _syncTimer?.cancel();
+    _sideChanged.dispose();
     _results?.dispose();
     _search.dispose();
     _searchFocus.dispose();
@@ -124,18 +228,31 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool force = false}) async {
     try {
       final channels = await widget.store.channels();
       if (!mounted) return;
-      setState(() {
-        _channels = channels;
-        _error = null;
-        if (!channels.any((c) => c.id == _selectedId)) _selectedId = null;
-        if (!channels.any((c) => c.id == _groupId)) _groupId = null;
-        if (!_folders.contains(_folder)) _folder = null;
-      });
-      unawaited(_loadLatest());
+      final old = _channels;
+      // Không có gì đổi thì khỏi dựng lại màn hình.
+      final same = old != null &&
+          _error == null &&
+          old.length == channels.length &&
+          old.indexed.every((c) => c.$2.sameAs(channels[c.$1]));
+      if (!same) {
+        final known = {for (final c in old ?? const <Channel>[]) c.id: c};
+        setState(() {
+          // Kênh không đổi thì giữ nguyên đối tượng, để khung chat đứng yên.
+          _channels = [
+            for (final c in channels)
+              if (known[c.id] case final k? when k.sameAs(c)) k else c
+          ];
+          _error = null;
+          if (!channels.any((c) => c.id == _selectedId)) _selectedId = null;
+          if (!channels.any((c) => c.id == _groupId)) _groupId = null;
+          if (!_folders.contains(_folder)) _folder = null;
+        });
+      }
+      unawaited(_loadLatest(force: force));
     } catch (e) {
       if (!mounted) return;
       if (e is SignInRequired) widget.onExpired();
@@ -143,39 +260,30 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Set<String> get _folders =>
-      {for (final c in _channels ?? <Channel>[]) ...c.folders};
-
-  List<Channel> _topicsOf(Channel c) =>
-      [for (final t in _channels ?? <Channel>[]) if (t.parentId == c.id) t];
-
+  Set<String> get _folders => _index.folders;
+  List<Channel> _topicsOf(Channel c) => _index.topicsOf(c);
   bool _isGroup(Channel c) => c.topics || _topicsOf(c).isNotEmpty;
 
   /// Mục mới nhất của kênh, tính cả các chủ đề bên trong.
-  Item? _latestOf(Channel c) {
-    Item? newest = _latest[c.id];
-    for (final t in _topicsOf(c)) {
-      final item = _latest[t.id];
-      if (item == null) continue;
-      if (newest == null || item.createdAt.isAfter(newest.createdAt)) {
-        newest = item;
-      }
-    }
-    return newest;
-  }
+  Item? _latestOf(Channel c) => _index.newest(c);
+  List<Channel> _sorted(Iterable<Channel> channels) => _index.sorted(channels);
 
-  List<Channel> _sorted(Iterable<Channel> channels) {
-    final times = {
-      for (final c in channels)
-        c.id: _latestOf(c)?.createdAt ?? DateTime(1970)
-    };
-    DateTime last(Channel c) => times[c.id]!;
-    return channels.toList()
-      ..sort((a, b) {
-        if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-        final byTime = last(b).compareTo(last(a));
-        return byTime != 0 ? byTime : a.name.compareTo(b.name);
-      });
+  /// Hỏi lại mục mới nhất của đúng những kênh vừa đổi.
+  Future<void> _loadLatestOf(Set<String> ids) async {
+    try {
+      final found = <String, Item?>{};
+      await Future.wait([
+        for (final id in ids)
+          widget.store
+              .items(channelId: id, limit: 1)
+              .then((page) => found[id] = page.items.firstOrNull)
+      ]);
+      _setLatest(found);
+    } on SignInRequired {
+      widget.onExpired();
+    } catch (_) {
+      // Chỉ thiếu dòng xem trước; lần tải sau sẽ thử lại.
+    }
   }
 
   Future<void> _loadLatest({bool force = false}) async {
@@ -188,9 +296,7 @@ class _HomePageState extends State<HomePage> {
                   (force || !_latestChecked.contains(id)))
                 id
           };
-      void show() {
-        if (mounted) setState(() => _latest.addAll(found));
-      }
+      void show() => _setLatest(found);
 
       // Lần đầu còn nhiều kênh chưa biết: đọc trang lớn nhất, từ mới đến cũ,
       // nhanh hơn nhiều so với hỏi từng kênh. Sau đó một trang nhỏ là đủ.
@@ -237,7 +343,7 @@ class _HomePageState extends State<HomePage> {
       // Mục mới nhất vừa bị xóa hoặc chuyển đi.
       if (item.channelId != _selectedId) return;
     }
-    setState(() => _latest[item.channelId] = item);
+    _setLatest({item.channelId: item});
   }
 
   bool _sharing = false;
@@ -257,13 +363,7 @@ class _HomePageState extends State<HomePage> {
       if (shared.files.isNotEmpty) {
         _uploads.add(target.id, shared.files, shared.text);
       } else {
-        final ok = await _actions.guard(context, () async {
-          final item = await widget.store.addNote(target.id, shared.text);
-          _uploaded.add(item);
-          _onActivity(item);
-        });
-        // Lưu không được thì để lại làm bản nháp, không làm mất nội dung.
-        if (!ok) Prefs.instance.setDraft(target.id, shared.text);
+        _uploads.addNote(target.id, shared.text);
       }
       _open(target.id);
     } catch (e) {
@@ -414,8 +514,8 @@ class _HomePageState extends State<HomePage> {
   Future<void> _signOut() async {
     final ok = await confirm(context,
         title: 'Đăng xuất?',
-        message: _uploads.isActive
-            ? 'Còn file đang tải lên, đăng xuất sẽ làm hỏng lượt tải này.'
+        message: _uploads.hasPending
+            ? 'Còn mục chưa gửi xong, đăng xuất sẽ bỏ những mục này.'
             : 'Dữ liệu trên Drive không bị ảnh hưởng.',
         action: 'Đăng xuất');
     if (!ok) return;
@@ -427,31 +527,47 @@ class _HomePageState extends State<HomePage> {
       _channels?.where((c) => c.id == id).firstOrNull;
   Channel? get _group => _byId(_groupId);
 
+  Widget? _chat;
+  Object? _chatKey;
+
+  /// Trả lại đúng widget cũ khi không có gì đổi, để Flutter khỏi dựng lại cả
+  /// khung chat mỗi lần danh sách kênh cập nhật.
+  Widget? _chatFor(Channel? selected, bool wide) {
+    if (selected == null) return _chat = _chatKey = null;
+    final parent = _byId(selected.parentId);
+    final key = (selected, parent, _jumpTo, wide);
+    if (_chatKey == key) return _chat;
+    _chatKey = key;
+    return _chat = ChatView(
+      // Đổi key để mở lại đúng chỗ khi bấm một kết quả tìm kiếm khác.
+      key: ValueKey('${selected.id}/${_jumpTo?.id}'),
+      channel: selected,
+      parent: parent,
+      store: widget.store,
+      uploads: _uploads,
+      uploaded: _uploaded.stream,
+      actions: _actions,
+      jumpTo: _jumpTo,
+      onActivity: _onActivity,
+      onOpenItem: (item) => _byId(item.channelId) == null
+          ? showMessage(context, 'Mục này nằm ở kênh đã xóa')
+          : _open(item.channelId, item),
+      onBack: wide ? null : () => _open(null),
+      onEdit: () => _edit(selected),
+      onChannelMenu: (position) => _channelMenu(selected, position),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 800;
     final selected = _byId(_selectedId);
-    final chat = selected == null
-        ? null
-        : ChatView(
-            // Đổi key để mở lại đúng chỗ khi bấm một kết quả tìm kiếm khác.
-            key: ValueKey('${selected.id}/${_jumpTo?.id}'),
-            channel: selected,
-            parent: _byId(selected.parentId),
-            store: widget.store,
-            uploads: _uploads,
-            uploaded: _uploaded.stream,
-            actions: _actions,
-            jumpTo: _jumpTo,
-            onActivity: _onActivity,
-            onBack: wide ? null : () => _open(null),
-            onEdit: () => _edit(selected),
-            onChannelMenu: (position) => _channelMenu(selected, position),
-          );
+    final chat = _chatFor(selected, wide);
     final home = switch (_tab) {
       1 when isMobile => _vault(),
       2 when isMobile => _settings(),
-      _ => _sidebar(),
+      _ => ListenableBuilder(
+          listenable: _sideChanged, builder: (_, _) => _sidebar()),
     };
     final list = !isMobile
         ? home
@@ -530,7 +646,7 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
     setState(() {});
     // Có thể vừa nhập thêm kênh.
-    if (TelegramImport.current != null) _load();
+    if (TelegramImport.current != null) _live == null ? _load() : _sync();
   }
 
   Widget _vault({VoidCallback? onLeave}) => ChannelInfo(
@@ -1025,36 +1141,50 @@ class _HomePageState extends State<HomePage> {
             group != null ||
             _folder == null ||
             c.folders.contains(_folder))));
+    final archiveRow = archived.isNotEmpty &&
+        !_showArchived &&
+        (_folder == null || group != null);
+    final general = group != null && !_showArchived;
+    final places = {for (final (i, c) in visible.indexed) c.id: i};
     return Column(children: [
       if (isMobile && _folders.isNotEmpty && !_showArchived && group == null)
         _folderTabs(),
       Expanded(
         child: RefreshIndicator(
           onRefresh: _load,
-          child: ListView(
+          child: ListView.builder(
+            // Quay lại từ một kênh thì vẫn ở đúng chỗ đang cuộn.
+            key: PageStorageKey('$_groupId/$_folder/$_showArchived'),
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.only(bottom: isMobile ? 150 : 8),
-            children: [
-              if (archived.isNotEmpty &&
-                  !_showArchived &&
-                  (_folder == null || group != null))
-                _row(
-                  avatar: GradientCircle(
-                      colors: const [Color(0xFFB8C2CC), Color(0xFF9AA6B2)],
-                      size: isMobile ? 56 : 46,
-                      child: const Icon(AppIcons.archiveFill)),
-                  title: 'Đã lưu trữ',
-                  lines: [
-                    Text(archived.map((c) => c.name).join(', '),
-                        maxLines: 1, overflow: TextOverflow.ellipsis)
-                  ],
-                  onTap: () => setState(() => _showArchived = true),
-                ),
-              for (final c in visible) _channelTile(c),
+            // Kênh đổi thứ tự thì dời dòng cũ, khỏi dàn lại chữ mọi dòng.
+            findChildIndexCallback: (key) {
+              final at = places[(key as ValueKey<String>).value];
+              return at == null ? null : at + (archiveRow ? 1 : 0);
+            },
+            itemCount: visible.length + (archiveRow ? 1 : 0) + (general ? 1 : 0),
+            itemBuilder: (_, index) {
+              final i = archiveRow ? index - 1 : index;
+              if (i >= 0 && i < visible.length) {
+                return KeyedSubtree(
+                    key: ValueKey(visible[i].id),
+                    child: _channelTile(visible[i]));
+              }
               // Mục gửi thẳng vào kênh, không thuộc chủ đề nào.
-              if (group != null && !_showArchived)
-                _channelTile(group, general: true),
-            ],
+              if (i >= 0) return _channelTile(group!, general: true);
+              return _row(
+                avatar: GradientCircle(
+                    colors: const [Color(0xFFB8C2CC), Color(0xFF9AA6B2)],
+                    size: isMobile ? 56 : 46,
+                    child: const Icon(AppIcons.archiveFill)),
+                title: 'Đã lưu trữ',
+                lines: [
+                  Text(archived.take(20).map((c) => c.name).join(', '),
+                      maxLines: 1, overflow: TextOverflow.ellipsis)
+                ],
+                onTap: () => setState(() => _showArchived = true),
+              );
+            },
           ),
         ),
       ),
@@ -1151,7 +1281,7 @@ class _HomePageState extends State<HomePage> {
       Expanded(
         child: Text(
             item.kind.isVisual && plain
-                ? plainText(item.body).trim().split('\n').first
+                ? captionOf(item)
                 : summaryOf(item),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -1160,6 +1290,9 @@ class _HomePageState extends State<HomePage> {
       ),
     ]);
   }
+
+  /// Dòng đã dựng của từng kênh, kèm mọi thứ quyết định nó trông ra sao.
+  final _tiles = <String, (Object, Widget)>{};
 
   Widget _channelTile(Channel c, {bool general = false}) {
     final scheme = Theme.of(context).colorScheme;
@@ -1177,7 +1310,22 @@ class _HomePageState extends State<HomePage> {
     void pick() => setState(() => _picked.contains(c.id)
         ? _picked.remove(c.id)
         : _picked.add(c.id));
-    return _row(
+    final topicLine =
+        topics.take(4).map((t) => '${t.emoji} ${t.name}').join('  ');
+    final time = latest == null ? '' : formatListTime(latest.createdAt);
+    // Không có gì đổi thì trả lại đúng widget cũ, Flutter sẽ bỏ qua dòng này.
+    final look = (
+      (c, latest, _latest.containsKey(c.id), topicLine, time, draft),
+      (general, isGroup, compact, selected),
+      (_picked.contains(c.id), _picked.isEmpty),
+      (Theme.of(context), scheme),
+    );
+    final slot = general ? '#${c.id}' : c.id;
+    if (_tiles[slot] case (final Object old, final Widget tile)
+        when old == look) {
+      return tile;
+    }
+    final tile = _row(
       compact: compact,
       selected: selected,
       pinned: c.pinned && !general,
@@ -1204,12 +1352,11 @@ class _HomePageState extends State<HomePage> {
                     size: 16,
                     color: selected ? Colors.white : TgColors.of(context).meta),
               const SizedBox(width: 3),
-              Text(formatListTime(latest.createdAt),
-                  style: TextStyle(fontSize: 12.5, color: hint)),
+              Text(time, style: TextStyle(fontSize: 12.5, color: hint)),
             ]),
       lines: [
         if (topics.isNotEmpty)
-          Text(topics.take(4).map((t) => '${t.emoji} ${t.name}').join('  '),
+          Text(topicLine,
               maxLines: 1, overflow: TextOverflow.ellipsis),
         if (draft.isNotEmpty)
           Text.rich(
@@ -1236,6 +1383,8 @@ class _HomePageState extends State<HomePage> {
       onLongPress: isMobile && !general ? pick : null,
       onMenu: general ? null : (at) => _channelMenu(c, at),
     );
+    _tiles[slot] = (look, tile);
+    return tile;
   }
 
   Widget _resultList(Feed feed) => ListenableBuilder(

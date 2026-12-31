@@ -30,6 +30,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
+      - run: flutter test
       # Chỉ đưa vào những giá trị bản web cần; không bao giờ có Client secret.
       - name: Build web
         env:

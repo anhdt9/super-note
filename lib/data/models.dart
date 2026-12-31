@@ -1,3 +1,7 @@
+import 'package:collection/collection.dart';
+
+const _sets = SetEquality<String>();
+
 enum ItemKind {
   photo('Ảnh'),
   video('Video'),
@@ -73,6 +77,52 @@ class Channel {
         parentId: parentId,
         topics: topics ?? this.topics,
       );
+
+  Channel withParent(String? parentId) => Channel(
+      id: id,
+      name: name,
+      emoji: emoji,
+      pinned: pinned,
+      archived: archived,
+      folders: folders,
+      importId: importId,
+      topics: topics,
+      parentId: parentId);
+
+  bool sameAs(Channel o) =>
+      identical(this, o) ||
+      id == o.id &&
+          name == o.name &&
+          emoji == o.emoji &&
+          pinned == o.pinned &&
+          archived == o.archived &&
+          topics == o.topics &&
+          importId == o.importId &&
+          parentId == o.parentId &&
+          _sets.equals(folders, o.folders);
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'name': name,
+        'emoji': emoji,
+        if (pinned) 'pinned': true,
+        if (archived) 'archived': true,
+        if (topics) 'topics': true,
+        if (folders.isNotEmpty) 'folders': folders.toList(),
+        'import': ?importId,
+        'parent': ?parentId,
+      };
+
+  factory Channel.fromJson(Map<String, dynamic> j) => Channel(
+      id: j['id'] as String,
+      name: j['name'] as String,
+      emoji: j['emoji'] as String,
+      pinned: j['pinned'] == true,
+      archived: j['archived'] == true,
+      topics: j['topics'] == true,
+      folders: {...?(j['folders'] as List?)?.cast<String>()},
+      importId: j['import'] as String?,
+      parentId: j['parent'] as String?);
 }
 
 class Item {
@@ -138,6 +188,96 @@ class Item {
 
   /// [text] không kèm dòng tên người gửi.
   String get body => text.substring(_sent?.end ?? 0);
+
+  Item withText(String text) => Item(
+      id: id,
+      channelId: channelId,
+      kind: kind,
+      name: name,
+      text: text,
+      createdAt: createdAt,
+      mimeType: mimeType,
+      size: size,
+      truncated: truncated,
+      thumbnailUrl: thumbnailUrl,
+      aspectRatio: aspectRatio,
+      replyTo: replyTo,
+      albumId: albumId,
+      pinned: pinned,
+      tags: tags,
+      duration: duration,
+      hash: hash,
+      importId: importId);
+
+  /// Cùng nội dung chữ. Ghi chú dài chỉ mang phần đầu trong [text] nên phải so
+  /// cả mã băm; chú thích của file thì ngược lại, không làm đổi mã băm.
+  bool sameTextAs(Item o) =>
+      text == o.text &&
+      (!kind.isText || hash == null || o.hash == null || hash == o.hash);
+
+  /// Không so địa chỉ ảnh thu nhỏ vì Google đổi nó sau mỗi lần hỏi.
+  bool sameAs(Item o) =>
+      identical(this, o) ||
+      id == o.id &&
+          channelId == o.channelId &&
+          kind == o.kind &&
+          name == o.name &&
+          text == o.text &&
+          createdAt == o.createdAt &&
+          mimeType == o.mimeType &&
+          size == o.size &&
+          truncated == o.truncated &&
+          aspectRatio == o.aspectRatio &&
+          replyTo == o.replyTo &&
+          albumId == o.albumId &&
+          pinned == o.pinned &&
+          duration == o.duration &&
+          hash == o.hash &&
+          importId == o.importId &&
+          _sets.equals(tags, o.tags);
+
+  /// Không giữ [thumbnailUrl]: địa chỉ này hết hạn sau vài giờ.
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'channel': channelId,
+        'kind': kind.name,
+        'name': name,
+        if (text.isNotEmpty) 'text': text,
+        'at': createdAt.microsecondsSinceEpoch,
+        'mime': mimeType,
+        'size': size,
+        if (truncated) 'long': true,
+        'ratio': ?aspectRatio,
+        'reply': ?replyTo,
+        'album': ?albumId,
+        if (pinned) 'pinned': true,
+        if (tags.isNotEmpty) 'tags': tags.toList(),
+        'ms': ?duration?.inMilliseconds,
+        'hash': ?hash,
+        'import': ?importId,
+      };
+
+  factory Item.fromJson(Map<String, dynamic> j) => Item(
+      id: j['id'] as String,
+      channelId: j['channel'] as String,
+      kind: ItemKind.values.byName(j['kind'] as String),
+      name: j['name'] as String,
+      text: j['text'] as String? ?? '',
+      createdAt: DateTime.fromMicrosecondsSinceEpoch(j['at'] as int),
+      mimeType: j['mime'] as String,
+      size: j['size'] as int,
+      truncated: j['long'] == true,
+      aspectRatio: (j['ratio'] as num?)?.toDouble(),
+      replyTo: j['reply'] as String?,
+      albumId: j['album'] as String?,
+      pinned: j['pinned'] == true,
+      tags: {...?(j['tags'] as List?)?.cast<String>()},
+      duration: switch (j['ms']) {
+        final int ms => Duration(milliseconds: ms),
+        _ => null,
+      },
+      hash: j['hash'] as String?,
+      importId: j['import'] as String?);
 }
 
 class ItemPage {

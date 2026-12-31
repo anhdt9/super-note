@@ -53,6 +53,10 @@ Future<({String url, Map<String, String>? headers})> playable(
 
 Future<String> recordingPath(String name) async => '';
 
+/// Trình duyệt tự quản lý file đã chọn, không có bản tạm để dọn.
+Future<void> discardSource(UploadSource source) async {}
+Future<void> cleanTemporary(Set<String> keep) async {}
+
 /// Xóa mọi file đã tải khỏi trình duyệt khi đăng xuất.
 Future<void> clearLocalFiles() => clearFileCache();
 

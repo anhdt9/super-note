@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:http/http.dart' as http;
 
+import '../auth/google_auth.dart';
+import 'cached_store.dart';
 import 'models.dart';
 import 'note_store.dart';
 
@@ -12,7 +15,7 @@ import 'note_store.dart';
 ///
 /// Đánh dấu bằng `properties` (không phải `appProperties`) để không phụ thuộc
 /// OAuth client nào đã tạo file, vì mỗi nền tảng dùng một client riêng.
-class DriveStore implements NoteStore {
+class DriveStore implements SyncSource {
   DriveStore(this._client, {this.accessToken}) : _api = drive.DriveApi(_client);
 
   final http.Client _client;
@@ -131,20 +134,9 @@ class DriveStore implements NoteStore {
       for (final c in result)
         c.parentId == null || ids.contains(c.parentId)
             ? c
-            : _withParent(c, null)
+            : c.withParent(null)
     ];
   }
-
-  static Channel _withParent(Channel c, String? parentId) => Channel(
-      id: c.id,
-      name: c.name,
-      emoji: c.emoji,
-      pinned: c.pinned,
-      archived: c.archived,
-      folders: c.folders,
-      importId: c.importId,
-      topics: c.topics,
-      parentId: parentId);
 
   static Channel _toChannel(drive.File f, String? parentId) => Channel(
       parentId: parentId,
@@ -206,6 +198,7 @@ class DriveStore implements NoteStore {
     String? tag,
     bool pinnedOnly = false,
     String? pageToken,
+    DateTime? before,
     int limit = 50,
   }) async {
     final text = query.trim();
@@ -218,6 +211,8 @@ class DriveStore implements NoteStore {
           '(${kinds.map((k) => _has(_kind, k.name)).join(' or ')})',
         if (tag != null) _has(_key(_tagPrefix, tag), '1'),
         if (pinnedOnly) _has(_pinned, '1'),
+        if (before != null)
+          "createdTime <= '${before.toUtc().toIso8601String()}'",
         if (text.isNotEmpty) "fullText contains '${escape(text)}'",
       ].join(' and '),
       // Drive không cho sắp xếp khi tìm toàn văn.
@@ -231,7 +226,7 @@ class DriveStore implements NoteStore {
   }
 
   @override
-  Future<Item?> item(String id) async {
+  Future<Item?> item(String id, {bool fresh = false}) async {
     try {
       final file = await _api.files.get(id, $fields: '$_fields,trashed')
           as drive.File;
@@ -480,20 +475,93 @@ class DriveStore implements NoteStore {
       _api.files.update(drive.File(trashed: false), id, $fields: 'id');
 
   @override
+  Future<String> changesToken() async =>
+      (await _api.changes.getStartPageToken($fields: 'startPageToken'))
+          .startPageToken!;
+
+  @override
+  Future<RemoteChanges> changes(String token) async {
+    final root = await _rootId();
+    final drive.ChangeList page;
+    try {
+      page = await _api.changes.list(token,
+          pageSize: 1000,
+          $fields: 'nextPageToken,newStartPageToken,'
+              'changes(fileId,removed,file(trashed,$_fields))');
+    } on drive.DetailedApiRequestError catch (e) {
+      if (const {400, 404, 410}.contains(e.status)) {
+        throw const ChangesExpired();
+      }
+      rethrow;
+    }
+    final channels = <Channel>[], items = <Item>[], removed = <String>{};
+    for (final change in page.changes ?? const <drive.Change>[]) {
+      final id = change.fileId, file = change.file;
+      if (id == null) continue;
+      if (change.removed == true || file == null || file.trashed == true) {
+        removed.add(id);
+        continue;
+      }
+      switch (file.properties?[_type]) {
+        case 'item':
+          items.add(toItem(file));
+        case 'channel':
+          final parent = file.parents?.firstOrNull;
+          channels.add(_toChannel(file, parent == root ? null : parent));
+      }
+    }
+    return RemoteChanges(
+        channels: channels,
+        items: items,
+        removed: removed,
+        token: page.nextPageToken ?? page.newStartPageToken ?? token,
+        done: page.nextPageToken == null);
+  }
+
+  /// Trình duyệt không lấy được ảnh thu nhỏ: khỏi thử lại từng ảnh.
+  bool _thumbsBlocked = false;
+
+  @override
   Future<Uint8List?> thumbnail(Item item) async {
-    final url = item.thumbnailUrl;
-    if (url != null) {
+    var url = item.thumbnailUrl;
+    var failed = false, busy = false;
+    // Lượt sau xin lại địa chỉ, vì địa chỉ cũ chỉ dùng được vài giờ.
+    for (var attempt = 0; attempt < 2 && !_thumbsBlocked; attempt++) {
+      if (url == null || attempt > 0) {
+        url = (await this.item(item.id))?.thumbnailUrl;
+        if (url == null) break;
+      }
       try {
         // Mặc định =s220; xin bản lớn hơn cho màn hình nét.
         final sized = url.replaceFirst(RegExp(r'=s\d+$'), '=s800');
-        final response = await _client.get(Uri.parse(sized));
-        if (response.statusCode == 200) return response.bodyBytes;
+        // Máy chủ ảnh từ chối yêu cầu kèm token từ trình duyệt (CORS), nhưng
+        // cho đọc khi không kèm; địa chỉ ảnh vốn là địa chỉ riêng, ngắn hạn.
+        final response = await (kIsWeb
+            ? http
+                .get(Uri.parse(sized))
+                .timeout(const Duration(seconds: 30))
+            : _client.get(Uri.parse(sized)));
+        final status = response.statusCode;
+        if (status == 200) return response.bodyBytes;
+        failed = kIsWeb && attempt > 0;
+        busy = status == 429 || status >= 500;
+        if (busy) {
+          throw http.ClientException('Máy chủ ảnh đang bận ($status)');
+        }
+      } on SignInRequired {
+        // Địa chỉ hết hạn cũng có thể trả về 401.
       } catch (_) {
-        // Trên web, máy chủ ảnh thu nhỏ có thể chặn CORS: dùng ảnh gốc.
+        // Máy chủ bận hoặc mất mạng: để lần sau, đừng kéo cả ảnh gốc về.
+        if (!kIsWeb || busy) rethrow;
+        failed = true;
+        break;
       }
     }
     if (item.kind == ItemKind.photo && item.size <= _maxInlineImage) {
-      return _bytes(await download(item));
+      final bytes = await _bytes(await download(item));
+      // Ảnh gốc tải được mà ảnh nhỏ thì không: do trình duyệt, không do mạng.
+      if (failed) _thumbsBlocked = true;
+      return bytes;
     }
     return null;
   }

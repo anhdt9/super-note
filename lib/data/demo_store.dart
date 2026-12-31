@@ -170,6 +170,7 @@ class DemoStore implements NoteStore {
     String? tag,
     bool pinnedOnly = false,
     String? pageToken,
+    DateTime? before,
     int limit = 50,
   }) async {
     final text = query.trim().toLowerCase();
@@ -181,6 +182,7 @@ class DemoStore implements NoteStore {
             (kinds.isEmpty || kinds.contains(i.kind)) &&
             (tag == null || i.tags.contains(tag)) &&
             (!pinnedOnly || i.pinned) &&
+            (before == null || !i.createdAt.isAfter(before)) &&
             '${i.name}\n${i.text}'.toLowerCase().contains(text))
         .toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
@@ -191,7 +193,7 @@ class DemoStore implements NoteStore {
   }
 
   @override
-  Future<Item?> item(String id) async =>
+  Future<Item?> item(String id, {bool fresh = false}) async =>
       _trash.contains(id) ? null : _items[id];
 
   @override

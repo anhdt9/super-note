@@ -115,4 +115,5 @@ abstract final class AppIcons {
   static const chatCircleFill =
       IconData(0xe168, fontFamily: _fill);
   static const robotFill = IconData(0xe762, fontFamily: _fill);
+  static const clock = IconData(0xe19a, fontFamily: _line);
 }

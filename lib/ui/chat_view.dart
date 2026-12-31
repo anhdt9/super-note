@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
@@ -9,6 +10,7 @@ import '../data/feed.dart';
 import '../data/models.dart';
 import '../data/note_store.dart';
 import '../data/uploads.dart';
+import '../platform/file_actions.dart';
 import '../platform/sources.dart';
 import 'app_icons.dart';
 import 'composer.dart';
@@ -47,6 +49,7 @@ class ChatView extends StatefulWidget {
     required this.actions,
     required this.onChannelMenu,
     required this.onActivity,
+    required this.onOpenItem,
     this.jumpTo,
     this.onBack,
     this.parent,
@@ -67,6 +70,9 @@ class ChatView extends StatefulWidget {
   /// Có mục mới trong kênh, để cập nhật dòng xem trước ở danh sách.
   final void Function(Item) onActivity;
 
+  /// Mở mục nằm ở kênh khác (tin gốc của trích dẫn đã được chuyển đi).
+  final void Function(Item) onOpenItem;
+
   /// Mục cần cuộn tới ngay khi mở (từ kết quả tìm kiếm).
   final Item? jumpTo;
   final VoidCallback? onBack;
@@ -83,7 +89,8 @@ class ChatViewState extends State<ChatView> {
   final _positions = ItemPositionsListener.create();
   final _showDown = ValueNotifier(false);
   late final StreamSubscription<Item> _uploadedSub;
-  late final Timer _poll;
+  Timer? _poll;
+  StreamSubscription<Set<String>>? _live;
   late final AppLifecycleListener _lifecycle;
 
   Item? _replyTo;
@@ -93,7 +100,12 @@ class ChatViewState extends State<ChatView> {
   String? _highlight;
   Timer? _highlightTimer;
   bool _jumping = false, _dragging = false;
-  final _resolved = <String, Future<Item?>>{};
+  bool _cancelJump = false;
+
+  /// Tin gốc của các trích dẫn nằm ngoài phần đã tải; giữ lại qua các lần làm
+  /// mới để trích dẫn không nhấp nháy.
+  final _quotes = <String, Item?>{};
+  final _asking = <String, Future<Item?>>{};
 
   bool _searching = false;
   final _search = TextEditingController();
@@ -108,10 +120,19 @@ class ChatViewState extends State<ChatView> {
     _uploadedSub = widget.uploaded.listen((item) => _feed.insert(item));
     _lifecycle = AppLifecycleListener(onResume: _refresh);
     // Thấy thay đổi từ thiết bị khác mà không cần kéo để làm mới.
-    _poll = Timer.periodic(const Duration(seconds: 30), (_) {
-      final state = WidgetsBinding.instance.lifecycleState;
-      if (state == null || state == AppLifecycleState.resumed) _refresh();
-    });
+    if (widget.store case final LiveStore live) {
+      _live = live.changed.listen((ids) {
+        if (ids.any(_quotes.containsKey)) {
+          setState(() => _quotes.removeWhere((id, _) => ids.contains(id)));
+        }
+        _refresh();
+      });
+    } else {
+      _poll = Timer.periodic(const Duration(seconds: 30), (_) {
+        final state = WidgetsBinding.instance.lifecycleState;
+        if (state == null || state == AppLifecycleState.resumed) _refresh();
+      });
+    }
     _loadPinned();
     final target = widget.jumpTo;
     if (target != null) jumpTo(target.id);
@@ -120,7 +141,9 @@ class ChatViewState extends State<ChatView> {
   @override
   void dispose() {
     _lifecycle.dispose();
-    _poll.cancel();
+    _poll?.cancel();
+    _live?.cancel();
+    _cancelJump = true;
     _highlightTimer?.cancel();
     _debounce?.cancel();
     _uploadedSub.cancel();
@@ -140,7 +163,6 @@ class ChatViewState extends State<ChatView> {
         // Tránh gọi setState của màn hình cha giữa lúc đang build.
         scheduleMicrotask(widget.actions.onExpired);
       }
-      _resolved.clear();
       if (feed.items.isNotEmpty && feed.tag == null) {
         final newest = feed.items.first;
         scheduleMicrotask(() {
@@ -161,6 +183,11 @@ class ChatViewState extends State<ChatView> {
       final page = await widget.store
           .items(channelId: widget.channel.id, pinnedOnly: true);
       if (!mounted) return;
+      if (_pinned.length == page.items.length &&
+          [for (final (n, i) in page.items.indexed) i.sameAs(_pinned[n])]
+              .every((same) => same)) {
+        return;
+      }
       setState(() {
         _pinned = page.items;
         if (_pinnedIndex >= _pinned.length) _pinnedIndex = 0;
@@ -198,23 +225,48 @@ class ChatViewState extends State<ChatView> {
     old.dispose();
   }
 
-  Future<void> jumpTo(String id) => _jump(
-      () => _feed.items.any((i) => i.id == id),
-      () => id,
-      'Mục này không còn trong kênh');
+  Future<void> jumpTo(String id) async {
+    bool here() => _feed.items.any((i) => i.id == id);
+    DateTime? at;
+    if (!here()) {
+      // Hỏi trước xem tin nằm ở đâu, khỏi tải hết lịch sử rồi mới biết không có.
+      Item? target;
+      final ok = await widget.actions
+          .guard(context, () async => target = await widget.store.item(id));
+      if (!ok || !mounted) return;
+      final found = target;
+      if (found == null) {
+        return showMessage(context, 'Mục này đã bị xóa');
+      }
+      if (found.channelId != widget.channel.id) {
+        return widget.onOpenItem(found);
+      }
+      at = found.createdAt;
+    }
+    await _jump(
+        () =>
+            here() ||
+            at != null &&
+                _feed.items.isNotEmpty &&
+                _feed.items.last.createdAt.isBefore(at),
+        () => id,
+        'Mục này không còn trong kênh');
+  }
 
   Future<void> _jump(bool Function() loaded, String? Function() target,
       String missing) async {
     if (_jumping) return;
     setState(() {
       _jumping = true;
+      _cancelJump = false;
       _closeSearch();
     });
     if (_tag != null) _filterTag(null);
     final feed = _feed;
-    await feed.loadUntil(loaded);
+    await feed.loadUntil(loaded, cancelled: () => _cancelJump);
     if (!mounted) return;
     setState(() => _jumping = false);
+    if (_cancelJump) return;
     // Chờ danh sách dựng xong rồi mới cuộn.
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || feed != _feed) return;
@@ -252,10 +304,17 @@ class ChatViewState extends State<ChatView> {
     );
   }
 
-  Future<Item?> _resolve(String id) => _resolved.putIfAbsent(id, () {
-        final local = _feed.items.where((i) => i.id == id).firstOrNull;
-        return local != null ? Future.value(local) : widget.store.item(id);
-      });
+  FutureOr<Item?> _resolve(String id) {
+    final local = _feed.items.where((i) => i.id == id).firstOrNull;
+    if (local != null) return local;
+    if (_quotes.containsKey(id)) return _quotes[id];
+    return _asking[id] ??= widget.store
+        .item(id)
+        .then((item) => _quotes[id] = item)
+        .whenComplete(() {
+      _asking.remove(id);
+    });
+  }
 
   void _toggleSelect(Item item) => setState(() =>
       _selected.contains(item.id)
@@ -269,24 +328,28 @@ class ChatViewState extends State<ChatView> {
       Future<bool> Function(BuildContext, List<Item>, Feed) action) async {
     final items = _selectedItems;
     if (items.isEmpty) return;
-    if (await action(context, items, _feed) && mounted) {
-      setState(_selected.clear);
-      _loadPinned();
-    }
+    final all = await action(context, items, _feed);
+    if (!mounted) return;
+    // Làm được một phần thì vẫn chọn những mục còn lại để thử tiếp.
+    final left = {for (final i in _feed.items) i.id};
+    setState(() => all ? _selected.clear() : _selected.retainAll(left));
+    _loadPinned();
   }
 
   void _setReply(Item? item) => setState(() => _replyTo = item);
 
-  /// true nếu lưu xong.
-  Future<bool> send(String text) => widget.actions.guard(context, () async {
-        final reply = _replyTo?.id;
-        final item = await widget.store
-            .addNote(widget.channel.id, text, replyTo: reply);
-        if (!mounted) return;
-        _feed.insert(item);
-        _setReply(null);
-        _toBottom();
-      });
+  void send(String text) {
+    widget.uploads.addNote(widget.channel.id, text, replyTo: _replyTo?.id);
+    _setReply(null);
+    _toBottom();
+  }
+
+  Future<void> _cancelUpload(UploadTask task) async {
+    widget.uploads.cancel(task);
+    if (task.source != null) return;
+    await Clipboard.setData(ClipboardData(text: task.text));
+    if (mounted) showMessage(context, 'Đã hủy, nội dung đã được sao chép');
+  }
 
   void _toBottom() {
     if (_scroll.isAttached) _scroll.jumpTo(index: 0);
@@ -297,7 +360,13 @@ class ChatViewState extends State<ChatView> {
         final sources = await pick();
         if (sources.isEmpty || !mounted) return;
         final caption = await showSendDialog(context, sources);
-        if (caption == null || !mounted) return;
+        if (caption == null) {
+          for (final source in sources) {
+            unawaited(discardSource(source));
+          }
+          return;
+        }
+        if (!mounted) return;
         _upload(sources, caption);
       });
 
@@ -469,9 +538,27 @@ class ChatViewState extends State<ChatView> {
             ]),
           ),
           if (_jumping)
-            const Align(
-                alignment: Alignment.topCenter,
-                child: LinearProgressIndicator()),
+            Align(
+              alignment: Alignment.topCenter,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const LinearProgressIndicator(),
+                SizedBox(height: isMobile ? 110 : 64),
+                Material(
+                  elevation: 3,
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.circular(24),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 6, 2),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Text('Đang tìm tin cũ…'),
+                      TextButton(
+                          onPressed: () => _cancelJump = true,
+                          child: const Text('Hủy')),
+                    ]),
+                  ),
+                ),
+              ]),
+            ),
           if (_dragging)
             Positioned.fill(
               child: ColoredBox(
@@ -902,7 +989,7 @@ class ChatViewState extends State<ChatView> {
                   return UploadBubble(
                     task: task,
                     shape: (left: left, joinTop: false, joinBottom: false),
-                    onCancel: () => widget.uploads.cancel(task),
+                    onCancel: () => _cancelUpload(task),
                     onRetry: () => widget.uploads.retry(task),
                   );
                 }

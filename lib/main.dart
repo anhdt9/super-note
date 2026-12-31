@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +10,7 @@ import 'auth/google_auth.dart';
 import 'auth/session.dart';
 import 'config.dart';
 import 'data/bot_token_store.dart';
+import 'data/cached_store.dart';
 import 'data/demo_store.dart';
 import 'data/drive_store.dart';
 import 'data/note_store.dart';
@@ -14,6 +18,7 @@ import 'data/telegram_import.dart';
 import 'data/telegram_sync.dart';
 import 'platform/audio_player.dart';
 import 'platform/file_actions.dart';
+import 'platform/snapshot.dart';
 import 'prefs.dart';
 import 'ui/home_page.dart';
 import 'ui/lock_gate.dart';
@@ -38,6 +43,9 @@ class SuperNoteApp extends StatelessWidget {
         builder: (context, _) => MaterialApp(
           title: 'Super Note',
           debugShowCheckedModeBanner: false,
+          locale: const Locale('vi'),
+          supportedLocales: const [Locale('vi')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           theme: telegramTheme(Brightness.light),
           darkTheme: telegramTheme(Brightness.dark),
           themeMode: Prefs.instance.themeMode,
@@ -63,7 +71,7 @@ class Gate extends StatefulWidget {
 
 class _GateState extends State<Gate> {
   Session? _session;
-  late final NoteStore _store;
+  late final CachedStore _store;
   NoteStore? _demo;
 
   /// Chỉ máy tính mới nhận tin: một bot chỉ cho một nơi lấy tin cùng lúc.
@@ -74,9 +82,20 @@ class _GateState extends State<Gate> {
     super.initState();
     if (!AppConfig.isConfigured) return;
     final auth = createGoogleAuth();
-    final store = DriveStore(AuthorizedClient(auth), accessToken: auth.accessToken);
-    _store = store;
-    final session = Session(auth: auth, fetchEmail: store.email)..start();
+    final drive =
+        DriveStore(AuthorizedClient(auth), accessToken: auth.accessToken);
+    // Mỗi tài khoản một bản sao riêng trên máy.
+    final account = sha256
+        .convert(utf8.encode(AppConfig.ownerEmail.toLowerCase()))
+        .toString()
+        .substring(0, 16);
+    final store = _store = CachedStore(drive, DeviceSnapshot(account));
+    final session = Session(
+        auth: auth,
+        fetchEmail: drive.email,
+        wasVerified: () => Prefs.instance.verified == account,
+        onVerified: (ok) => Prefs.instance.verified = ok ? account : '')
+      ..start();
     _session = session;
     if (!kIsWeb &&
         const {TargetPlatform.windows, TargetPlatform.macOS}
@@ -107,6 +126,10 @@ class _GateState extends State<Gate> {
     TelegramImport.current = null;
     await _sync?.disconnect();
     await session.signOut();
+    // Màn hình chính đóng lại thì còn lưu bản nháp; chờ xong rồi mới xóa.
+    await WidgetsBinding.instance.endOfFrame
+        .timeout(const Duration(seconds: 1), onTimeout: () {});
+    await _store.wipe();
     await Prefs.instance.clearPrivate();
     await clearLocalFiles();
   }

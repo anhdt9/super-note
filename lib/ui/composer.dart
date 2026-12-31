@@ -35,8 +35,8 @@ class Composer extends StatefulWidget {
   final Item? replyTo;
   final VoidCallback onCancelReply;
 
-  /// true nếu đã lưu xong.
-  final Future<bool> Function(String text) onSend;
+  /// Đưa vào hàng đợi gửi, vốn nằm trên đĩa nên không mất chữ khi lỗi mạng.
+  final void Function(String text) onSend;
   final Future<void> Function(Future<List<UploadSource>> Function() pick)
       onAttach;
   final void Function(UploadSource) onVoice;
@@ -50,15 +50,27 @@ class _ComposerState extends State<Composer> {
   late final _input =
       TextEditingController(text: Prefs.instance.draft(widget.channelId));
   late final FocusNode _focus = FocusNode(onKeyEvent: _onKey);
-  bool _sending = false, _showEmoji = false;
+  bool _showEmoji = false;
+  Timer? _draftTimer;
+  late final AppLifecycleListener _lifecycle;
   VoiceRecorder? _recorder;
   Timer? _ticker;
 
   @override
   void initState() {
     super.initState();
-    _input.addListener(
-        () => Prefs.instance.setDraft(widget.channelId, _input.text));
+    _lifecycle = AppLifecycleListener(onInactive: _saveDraft);
+    // Không ghi xuống máy sau từng phím; rời kênh hoặc ẩn app thì ghi ngay.
+    _input.addListener(() => _draftTimer ??=
+        Timer(const Duration(milliseconds: 400), _saveDraft));
+  }
+
+  void _saveDraft() {
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    if (Prefs.instance.draft(widget.channelId) != _input.text) {
+      Prefs.instance.setDraft(widget.channelId, _input.text);
+    }
   }
 
   @override
@@ -71,6 +83,8 @@ class _ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    _saveDraft();
+    _lifecycle.dispose();
     _ticker?.cancel();
     final recorder = _recorder;
     if (recorder != null) recorder.cancel().whenComplete(recorder.dispose);
@@ -145,15 +159,12 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  Future<void> _send() async {
+  void _send() {
     final text = _input.text.trim();
-    if (text.isEmpty || _sending) return;
-    setState(() => _sending = true);
-    // Chỉ xóa ô nhập khi đã lưu xong, để lỗi mạng không làm mất chữ.
-    final ok = await widget.onSend(text);
-    if (!mounted) return;
-    if (ok) _input.clear();
-    setState(() => _sending = false);
+    if (text.isEmpty) return;
+    widget.onSend(text);
+    _input.clear();
+    _saveDraft();
     _focus.requestFocus();
   }
 
@@ -392,26 +403,18 @@ class _ComposerState extends State<Composer> {
               : send
                   ? 'Gửi'
                   : 'Ghi âm';
-          final icon = _sending
-              ? const SizedBox.square(
-                  dimension: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 150),
-                  transitionBuilder: (child, animation) =>
-                      ScaleTransition(scale: animation, child: child),
-                  child: Icon(
-                      send
-                          ? AppIcons.paperPlaneRightFill
-                          : AppIcons.microphone,
-                      key: ValueKey(send)));
-          final onPressed = _sending
-              ? null
-              : recording
-                  ? () => _stopRecording(send: true)
-                  : send
-                      ? _send
-                      : _startRecording;
+          final icon = AnimatedSwitcher(
+              duration: const Duration(milliseconds: 150),
+              transitionBuilder: (child, animation) =>
+                  ScaleTransition(scale: animation, child: child),
+              child: Icon(
+                  send ? AppIcons.paperPlaneRightFill : AppIcons.microphone,
+                  key: ValueKey(send)));
+          final onPressed = recording
+              ? () => _stopRecording(send: true)
+              : send
+                  ? _send
+                  : _startRecording;
           return SizedBox(
             height: isMobile ? 50 : 48,
             width: isMobile ? 50 : null,
@@ -435,7 +438,6 @@ class _ComposerState extends State<Composer> {
   Widget _field() => TextField(
         controller: _input,
         focusNode: _focus,
-        readOnly: _sending,
         minLines: 1,
         maxLines: 8,
         onTap: () {

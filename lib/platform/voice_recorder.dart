@@ -49,6 +49,8 @@ class VoiceRecorder {
       open: () => readInChunks(file),
       kind: ItemKind.voice,
       duration: _watch.elapsed,
+      path: kIsWeb ? null : path,
+      temporary: !kIsWeb,
     );
   }
 

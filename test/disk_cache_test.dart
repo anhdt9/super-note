@@ -55,10 +55,12 @@ void main() {
     final cache = DiskCache(root, limit: 7);
     for (final (i, id) in ['1', '2'].indexed) {
       final file = await cache.fetch(item(id), download);
+      await cache.settled;
       await file.setLastModified(DateTime(2026, 1, 1 + i));
     }
     await cache.find(item('1')); // vừa mở lại
     await cache.fetch(item('3'), download);
+    await cache.settled;
     expect(await cache.find(item('1')), isNotNull);
     expect(await cache.find(item('2')), isNull);
     expect(await cache.find(item('3')), isNotNull);

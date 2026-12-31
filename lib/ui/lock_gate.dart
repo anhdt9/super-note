@@ -64,6 +64,7 @@ class _LockGateState extends State<LockGate> {
       _locked = true;
       _pin = '';
       _error = null;
+      _confirming = false;
     });
   }
 
@@ -115,7 +116,11 @@ class _LockGateState extends State<LockGate> {
     });
   }
 
+  /// Đang hỏi lại trước khi đăng xuất vì quên mã PIN.
+  bool _confirming = false;
+
   Future<void> _forgot() async {
+    setState(() => _confirming = false);
     await LockGate.onForgot?.call();
     Prefs.instance.clearPin();
     if (mounted) setState(() => _locked = false);
@@ -182,9 +187,28 @@ class _LockGateState extends State<LockGate> {
                 digit('0'),
                 key(const Icon(AppIcons.backspace), _erase, 'Xóa'),
               ]),
-              TextButton(
-                  onPressed: _forgot,
-                  child: const Text('Quên mã PIN? Đăng xuất')),
+              if (!_confirming)
+                TextButton(
+                    onPressed: () => setState(() => _confirming = true),
+                    child: const Text('Quên mã PIN? Đăng xuất'))
+              else ...[
+                const SizedBox(height: 8),
+                const SizedBox(
+                  width: 300,
+                  child: Text(
+                      'Đăng xuất sẽ xóa mã PIN, bản nháp và những gì chưa gửi '
+                      'xong trên máy này. Dữ liệu trên Drive vẫn còn.',
+                      textAlign: TextAlign.center),
+                ),
+                const SizedBox(height: 8),
+                Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+                  TextButton(
+                      onPressed: () => setState(() => _confirming = false),
+                      child: const Text('Quay lại')),
+                  FilledButton(
+                      onPressed: _forgot, child: const Text('Đăng xuất')),
+                ]),
+              ],
             ]),
           ),
         ),

@@ -34,6 +34,25 @@ String toggleTask(String text, int line) {
   return lines.join('\n');
 }
 
+/// Đặt dòng việc [line] thành [target] trên bản [text] có thể đã đổi: tìm đúng
+/// việc đó dù nó đã dời chỗ. null nếu việc không còn, hoặc có nhiều dòng giống nhau.
+String? applyTask(String text, int line, String target) {
+  String bare(String l) => l.replaceFirstMapped(_task, (m) => '- [ ] ${m[2]}');
+  final lines = text.split('\n');
+  final wanted = bare(target);
+  var at = line;
+  if (line >= lines.length || bare(lines[line]) != wanted) {
+    final same = [
+      for (final (i, l) in lines.indexed)
+        if (_task.hasMatch(l) && bare(l) == wanted) i
+    ];
+    if (same.length != 1) return null;
+    at = same.single;
+  }
+  lines[at] = target;
+  return lines.join('\n');
+}
+
 class FormattedText extends StatefulWidget {
   const FormattedText(this.text,
       {super.key, this.onToggleTask, this.trailing});

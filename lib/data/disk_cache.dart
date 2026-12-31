@@ -22,6 +22,23 @@ class DiskCache {
   final _running = <String, Future<File>>{};
   int _generation = 0;
 
+  /// Tổng dung lượng, đếm một lần rồi cộng dồn thay vì quét lại mọi file.
+  int? _total;
+  Future<void> _cleaning = Future.value();
+
+  /// Xong khi việc dọn dẹp chạy nền đã xong.
+  Future<void> get settled => _cleaning;
+
+  void _grew(int bytes, {String? keep}) {
+    _cleaning = _cleaning.then((_) async {
+      final total = _total;
+      if (total != null) _total = total + bytes;
+      if (total == null || total + bytes > limit) await trim(keep: keep);
+    }).catchError((Object _) {
+      _total = null; // Lần sau đếm lại.
+    });
+  }
+
   Directory get _files => Directory(p.join(root.path, 'files'));
   static String _key(Item item) =>
       safeFileName('${item.id}-${item.hash ?? 'x'}');
@@ -69,7 +86,7 @@ class DiskCache {
       await _delete(file);
       throw const FileSystemException('Đã xóa bộ nhớ đệm trong lúc tải');
     }
-    await trim(keep: file.path);
+    _grew(item.size, keep: file.path);
     return file;
   }
 
@@ -96,7 +113,11 @@ class DiskCache {
         final partial = File('${file.path}.part');
         await partial.writeAsBytes(bytes);
         await partial.rename(file.path);
-        if (generation != _generation) await _delete(file);
+        if (generation != _generation) {
+          await _delete(file);
+        } else {
+          _grew(bytes.length, keep: file.path);
+        }
       } on FileSystemException {
         // Hết chỗ: vẫn hiện ảnh, chỉ là không giữ lại.
       }
@@ -118,6 +139,7 @@ class DiskCache {
   Future<void> trim({String? keep}) async {
     final entries = await _entries();
     var total = entries.fold(0, (sum, e) => sum + e.$2.size);
+    _total = total;
     if (total <= limit) return;
     entries.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
     for (final (file, stat) in entries) {
@@ -125,10 +147,12 @@ class DiskCache {
       if (file.path == keep || file.path.endsWith('.part')) continue;
       if (await _delete(file)) total -= stat.size;
     }
+    _total = total;
   }
 
   Future<void> clear() async {
     _generation++;
+    _total = null;
     for (final (file, _) in await _entries()) {
       await _delete(file);
     }

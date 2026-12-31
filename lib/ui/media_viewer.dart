@@ -36,6 +36,9 @@ class _MediaViewerState extends State<MediaViewer> {
   late final _pages = PageController(initialPage: widget.initial);
   late int _index = widget.initial;
 
+  /// Ảnh đang phóng to: kéo ngang là để xem ảnh, không phải lật trang.
+  bool _zoomed = false;
+
   @override
   void dispose() {
     _pages.dispose();
@@ -96,8 +99,16 @@ class _MediaViewerState extends State<MediaViewer> {
               child: Stack(children: [
                 PageView.builder(
                   controller: _pages,
+                  // Dựng sẵn hai ảnh kế bên để lướt tới là thấy ngay.
+                  allowImplicitScrolling: true,
+                  physics: _zoomed
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
                   itemCount: widget.items.length,
-                  onPageChanged: (i) => setState(() => _index = i),
+                  onPageChanged: (i) => setState(() {
+                    _index = i;
+                    _zoomed = false;
+                  }),
                   itemBuilder: (_, i) {
                     final item = widget.items[i];
                     return item.kind == ItemKind.video
@@ -109,7 +120,13 @@ class _MediaViewerState extends State<MediaViewer> {
                         : _PhotoPage(
                             key: ValueKey(item.id),
                             store: widget.store,
-                            item: item);
+                            item: item,
+                            active: i == _index,
+                            onZoom: (zoomed) {
+                              if (zoomed != _zoomed) {
+                                setState(() => _zoomed = zoomed);
+                              }
+                            });
                   },
                 ),
                 if (_index > 0)
@@ -178,9 +195,16 @@ Widget _message(String text) => Center(
         style: const TextStyle(color: Colors.white)));
 
 class _PhotoPage extends StatefulWidget {
-  const _PhotoPage({super.key, required this.store, required this.item});
+  const _PhotoPage(
+      {super.key,
+      required this.store,
+      required this.item,
+      required this.active,
+      required this.onZoom});
   final NoteStore store;
   final Item item;
+  final bool active;
+  final void Function(bool zoomed) onZoom;
 
   @override
   State<_PhotoPage> createState() => _PhotoPageState();
@@ -188,6 +212,37 @@ class _PhotoPage extends StatefulWidget {
 
 class _PhotoPageState extends State<_PhotoPage> {
   late final Future<Uint8List> _bytes = loadBytes(widget.store, widget.item);
+  final _view = TransformationController();
+
+  /// Ảnh được giải mã lớn gấp mấy lần màn hình; tăng khi phóng to.
+  int _detail = 1;
+
+  @override
+  void didUpdateWidget(_PhotoPage old) {
+    super.didUpdateWidget(old);
+    // Lướt sang ảnh khác thì trả ảnh này về cỡ thường.
+    if (old.active && !widget.active) {
+      _view.value = Matrix4.identity();
+      _detail = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _view.dispose();
+    super.dispose();
+  }
+
+  void _onZoom() {
+    final scale = _view.value.getMaxScaleOnAxis();
+    widget.onZoom(scale > 1.01);
+    final detail = scale > 3
+        ? 8
+        : scale > 1.3
+            ? 3
+            : _detail;
+    if (detail > _detail) setState(() => _detail = detail);
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
@@ -197,12 +252,29 @@ class _PhotoPageState extends State<_PhotoPage> {
             return _message('Không tải được ảnh: ${snapshot.error}');
           }
           if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
+            return Stack(fit: StackFit.expand, children: [
+              MediaThumb(
+                  item: widget.item, store: widget.store, contained: true),
+              const Center(child: CircularProgressIndicator()),
+            ]);
           }
+          final pixels = MediaQuery.sizeOf(context) *
+              MediaQuery.devicePixelRatioOf(context) *
+              _detail.toDouble();
           return InteractiveViewer(
             maxScale: 8,
+            transformationController: _view,
+            onInteractionUpdate: (_) => _onZoom(),
+            onInteractionEnd: (_) => _onZoom(),
             child: Center(
-              child: Image.memory(snapshot.data!,
+              // Chỉ giải mã vừa màn hình: ảnh 48 MP nguyên cỡ tốn gần 200 MB.
+              child: Image(
+                  image: ResizeImage(MemoryImage(snapshot.data!),
+                      width: pixels.width.ceil(),
+                      height: pixels.height.ceil(),
+                      policy: ResizeImagePolicy.fit),
+                  fit: BoxFit.contain,
+                  gaplessPlayback: true,
                   errorBuilder: (_, _, _) => _message(
                       'Không xem trước được định dạng này, hãy lưu về máy.')),
             ),
@@ -235,13 +307,15 @@ class _VideoPageState extends State<_VideoPage> {
   @override
   void initState() {
     super.initState();
-    _open();
+    // Trang dựng sẵn ở hai bên chưa cần tải video.
+    if (widget.active) _open();
   }
 
   @override
   void didUpdateWidget(_VideoPage old) {
     super.didUpdateWidget(old);
     if (old.active && !widget.active) _player?.pause();
+    if (widget.active && _player == null) _open();
   }
 
   @override

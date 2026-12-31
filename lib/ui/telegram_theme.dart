@@ -41,6 +41,22 @@ class TgColors extends ThemeExtension<TgColors> {
   TgColors lerp(TgColors? other, double t) => t < .5 ? this : other ?? this;
 }
 
+double contrast(Color a, Color b) {
+  final x = a.computeLuminance() + .05, y = b.computeLuminance() + .05;
+  return x > y ? x / y : y / x;
+}
+
+/// Làm đậm hoặc nhạt [color] dần tới khi đọc rõ trên mọi nền (WCAG AA: 4,5).
+Color readable(Color color, List<Color> on) {
+  final away = on.first.computeLuminance() > .18 ? Colors.black : Colors.white;
+  var result = color;
+  for (var t = .0; t <= 1; t += .02) {
+    result = Color.lerp(color, away, t)!;
+    if (on.every((b) => contrast(result, b) >= 4.5)) break;
+  }
+  return result;
+}
+
 ThemeData telegramTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final index = Prefs.instance.accentIndex;
@@ -50,15 +66,22 @@ ThemeData telegramTheme(Brightness brightness) {
 
   final primary = dark ? mix(accent, Colors.white, .15) : accent;
   final surface = dark ? night : Colors.white;
-  final hint = dark ? const Color(0xFF7F91A4) : const Color(0xFF7D868E);
   final field = dark ? const Color(0xFF242F3D) : const Color(0xFFF1F3F4);
+  final hint = readable(
+      dark ? const Color(0xFF7F91A4) : const Color(0xFF7D868E),
+      [surface, field]);
   final darkBubble =
       index == 0 ? const Color(0xFF2B5278) : mix(accent, night, .5);
+  final lightBubble = index == 0
+      ? const Color(0xFFEFFDDE)
+      : mix(accent, Colors.white, .86);
   final bright = isMobile && index == 0;
   final colors = dark
       ? TgColors(
           bubble: bright ? const Color(0xFF4A63CC) : darkBubble,
-          meta: bright ? const Color(0xFFD3DBFF) : const Color(0xFF8DB4DA),
+          meta: readable(
+              bright ? const Color(0xFFD3DBFF) : const Color(0xFF8DB4DA),
+              [bright ? const Color(0xFF4A63CC) : darkBubble]),
           bubbleIn: const Color(0xFF182533),
           selected: darkBubble,
           wallpaper: const [
@@ -69,12 +92,12 @@ ThemeData telegramTheme(Brightness brightness) {
           pill: const Color(0xCC1E2C3A),
         )
       : TgColors(
-          bubble: index == 0
-              ? const Color(0xFFEFFDDE)
-              : mix(accent, Colors.white, .86),
-          meta: index == 0
-              ? const Color(0xFF4F9E45)
-              : mix(accent, Colors.black, .15),
+          bubble: lightBubble,
+          meta: readable(
+              index == 0
+                  ? const Color(0xFF4F9E45)
+                  : mix(accent, Colors.black, .15),
+              [lightBubble]),
           bubbleIn: Colors.white,
           selected: index == 0 ? const Color(0xFF3390C9) : accent,
           wallpaper: index == 0

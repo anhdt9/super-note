@@ -42,6 +42,16 @@ class Prefs extends ChangeNotifier {
       ? _data.remove('draft.$channelId')
       : _data.setString('draft.$channelId', text);
 
+  /// Những gì đang chờ gửi lên Drive, dạng JSON.
+  String get outbox => _data.getString('outbox') ?? '';
+  set outbox(String value) => value.isEmpty
+      ? _data.remove('outbox')
+      : _data.setString('outbox', value);
+
+  /// Tài khoản đã được Google xác nhận trên máy này; rỗng nếu chưa có.
+  String get verified => _data.getString('verified') ?? '';
+  set verified(String value) => _data.setString('verified', value);
+
   /// Tin Telegram mà bot không lấy được.
   List<String> get telegramSkipped =>
       _data.getStringList('telegramSkipped') ?? const [];
@@ -72,6 +82,8 @@ class Prefs extends ChangeNotifier {
     for (final key in _data.getKeys().toList()) {
       if (key == 'pin' ||
           key == 'telegramSkipped' ||
+          key == 'outbox' ||
+          key == 'verified' ||
           key.startsWith('draft.')) {
         await _data.remove(key);
       }

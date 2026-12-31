@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:mime/mime.dart';
 import 'package:pasteboard/pasteboard.dart';
 
+import '../data/models.dart';
 import '../data/note_store.dart';
 import 'share_in.dart';
 
@@ -26,7 +27,7 @@ String _captureName(XFile file) {
 }
 
 Future<List<UploadSource>> _captured(XFile? file) async =>
-    file == null ? const [] : toSources([file], name: _captureName(file));
+    file == null ? const [] : toSources([file], name: _captureName(file), temporary: true);
 
 Future<List<UploadSource>> takePhoto() async =>
     _captured(await ImagePicker().pickImage(source: ImageSource.camera));
@@ -36,15 +37,41 @@ Future<List<UploadSource>> takeVideo() async =>
 
 /// [name] thay cho tên của file tạm, khi biết tên gốc.
 Future<List<UploadSource>> toSources(List<XFile> files,
-        {String? name}) async => [
+        {String? name, bool temporary = false}) async => [
       for (final file in files)
         UploadSource(
           name: name ?? file.name,
           size: await file.length(),
           mimeType: _mime(file, name ?? file.name),
           open: () => readInChunks(file),
+          path: kIsWeb ? null : file.path,
+          temporary: temporary,
         ),
     ];
+
+/// Mở lại file của hàng đợi gửi; null nếu file không còn hoặc đã đổi.
+Future<UploadSource?> reopenSource(Map<String, Object?> saved) async {
+  final file = XFile(saved['path']! as String);
+  final size = saved['size']! as int;
+  try {
+    if (await file.length() != size) return null;
+  } catch (_) {
+    return null;
+  }
+  return UploadSource(
+    name: saved['name']! as String,
+    size: size,
+    mimeType: saved['mime']! as String,
+    kind: ItemKind.values.asNameMap()[saved['kind']],
+    duration: switch (saved['ms']) {
+      final int ms => Duration(milliseconds: ms),
+      _ => null,
+    },
+    open: () => readInChunks(file),
+    path: file.path,
+    temporary: saved['temp'] == true,
+  );
+}
 
 String _mime(XFile file, String name) {
   final given = file.mimeType;

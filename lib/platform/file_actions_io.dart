@@ -104,6 +104,34 @@ Future<bool> saveItem(NoteStore store, Item item, Progress onProgress) async {
   return true;
 }
 
+/// Bỏ bản tạm mà app đã tạo, sau khi gửi xong hoặc hủy. Không bao giờ đụng
+/// tới file gốc của người dùng.
+Future<void> discardSource(UploadSource source) async {
+  final path = source.path;
+  if (path == null || !source.temporary) return;
+  try {
+    await File(path).delete();
+  } on FileSystemException {
+    // Không còn hoặc đang được dùng: lần mở app sau dọn tiếp.
+  }
+}
+
+/// Dọn bản tạm bị bỏ lại từ những lần trước, trừ [keep].
+Future<void> cleanTemporary(Set<String> keep, {Directory? root}) async {
+  final kept = {for (final path in keep) p.canonicalize(path)};
+  final before = DateTime.now().subtract(const Duration(days: 1));
+  try {
+    final dir = root ?? await _tempRoot();
+    if (!await dir.exists()) return;
+    await for (final entry in dir.list(recursive: true)) {
+      if (entry is! File || kept.contains(p.canonicalize(entry.path))) continue;
+      if ((await entry.stat()).modified.isBefore(before)) await entry.delete();
+    }
+  } on FileSystemException {
+    // Lần mở app sau dọn tiếp.
+  }
+}
+
 /// Xóa mọi file đã tải khỏi thiết bị khi đăng xuất.
 Future<void> clearLocalFiles() async {
   await clearFileCache();
