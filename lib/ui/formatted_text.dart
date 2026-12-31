@@ -134,6 +134,11 @@ class _FormattedTextState extends State<FormattedText> {
     _clear();
     final scheme = Theme.of(context).colorScheme;
     final base = DefaultTextStyle.of(context).style;
+    // Flutter thu phóng WidgetSpan theo cỡ chữ thêm một lần nữa, làm chỗ chừa
+    // cho giờ gửi lệch đi, nên tự nhân cỡ chữ rồi tắt thu phóng của Text.
+    final scaled = base.copyWith(
+        fontSize:
+            MediaQuery.textScalerOf(context).scale(base.fontSize ?? 14));
     final blocks = <Widget>[];
     final buffer = <String>[];
     var quote = false;
@@ -144,14 +149,14 @@ class _FormattedTextState extends State<FormattedText> {
       if (buffer.isEmpty) return;
       reserved = last && !quote && trailing != null;
       final text = Text.rich(TextSpan(children: [
-        ..._spans(buffer.join('\n'), base, scheme.primary),
+        ..._spans(buffer.join('\n'), scaled, scheme.primary),
         if (reserved)
           WidgetSpan(
               child: Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: Visibility.maintain(
                       visible: false, child: trailing!))),
-      ]));
+      ]), style: scaled, textScaler: TextScaler.noScaling);
       blocks.add(quote
           ? Container(
               margin: const EdgeInsets.symmetric(vertical: 2),
