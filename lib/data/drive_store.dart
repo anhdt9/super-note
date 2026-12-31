@@ -518,15 +518,13 @@ class DriveStore implements SyncSource {
         done: page.nextPageToken == null);
   }
 
-  /// Trình duyệt không lấy được ảnh thu nhỏ: khỏi thử lại từng ảnh.
-  bool _thumbsBlocked = false;
-
   @override
   Future<Uint8List?> thumbnail(Item item) async {
     var url = item.thumbnailUrl;
-    var failed = false, busy = false;
+    // Google chặn trang web đọc dữ liệu ảnh thu nhỏ (CORS), dù có token hay
+    // không, nên bản web dùng thẳng ảnh gốc.
     // Lượt sau xin lại địa chỉ, vì địa chỉ cũ chỉ dùng được vài giờ.
-    for (var attempt = 0; attempt < 2 && !_thumbsBlocked; attempt++) {
+    for (var attempt = 0; attempt < 2 && !kIsWeb; attempt++) {
       if (url == null || attempt > 0) {
         url = (await this.item(item.id))?.thumbnailUrl;
         if (url == null) break;
@@ -534,34 +532,19 @@ class DriveStore implements SyncSource {
       try {
         // Mặc định =s220; xin bản lớn hơn cho màn hình nét.
         final sized = url.replaceFirst(RegExp(r'=s\d+$'), '=s800');
-        // Máy chủ ảnh từ chối yêu cầu kèm token từ trình duyệt (CORS), nhưng
-        // cho đọc khi không kèm; địa chỉ ảnh vốn là địa chỉ riêng, ngắn hạn.
-        final response = await (kIsWeb
-            ? http
-                .get(Uri.parse(sized))
-                .timeout(const Duration(seconds: 30))
-            : _client.get(Uri.parse(sized)));
+        final response = await _client.get(Uri.parse(sized));
         final status = response.statusCode;
         if (status == 200) return response.bodyBytes;
-        failed = kIsWeb && attempt > 0;
-        busy = status == 429 || status >= 500;
-        if (busy) {
+        // Máy chủ bận: để lần sau, đừng kéo cả ảnh gốc về.
+        if (status == 429 || status >= 500) {
           throw http.ClientException('Máy chủ ảnh đang bận ($status)');
         }
       } on SignInRequired {
         // Địa chỉ hết hạn cũng có thể trả về 401.
-      } catch (_) {
-        // Máy chủ bận hoặc mất mạng: để lần sau, đừng kéo cả ảnh gốc về.
-        if (!kIsWeb || busy) rethrow;
-        failed = true;
-        break;
       }
     }
     if (item.kind == ItemKind.photo && item.size <= _maxInlineImage) {
-      final bytes = await _bytes(await download(item));
-      // Ảnh gốc tải được mà ảnh nhỏ thì không: do trình duyệt, không do mạng.
-      if (failed) _thumbsBlocked = true;
-      return bytes;
+      return _bytes(await download(item));
     }
     return null;
   }
