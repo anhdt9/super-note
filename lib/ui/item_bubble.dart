@@ -7,6 +7,7 @@ import '../data/note_store.dart';
 import '../data/uploads.dart';
 import '../platform/audio_player.dart';
 import '../platform/file_actions.dart';
+import 'app_icons.dart';
 import 'dialogs.dart';
 import 'formatted_text.dart';
 import 'telegram_theme.dart';
@@ -265,13 +266,13 @@ class ItemBubble extends StatelessWidget {
           if (group.any((i) => i.pinned))
             Padding(
                 padding: const EdgeInsets.only(right: 3),
-                child: Icon(Icons.push_pin, size: 12, color: color)),
+                child: Icon(AppIcons.pushPinFill, size: 12, color: color)),
           Text(formatTime(head.createdAt),
               style: TextStyle(fontSize: 12, color: color, height: 1.2)),
           if (sender == null)
             Padding(
                 padding: const EdgeInsets.only(left: 3),
-                child: Icon(Icons.done_all, size: 15, color: color)),
+                child: Icon(AppIcons.checks, size: 15, color: color)),
         ]);
     final metaColor = sender == null
         ? colors.meta
@@ -456,7 +457,7 @@ class ItemBubble extends StatelessWidget {
               radius: 16,
               backgroundColor: Colors.black38,
               foregroundColor: Colors.white,
-              child: Icon(Icons.reply, size: 20)),
+              child: Icon(AppIcons.arrowBendUpLeft, size: 20)),
         ),
       ),
       child: row,
@@ -514,7 +515,7 @@ class _Check extends StatelessWidget {
               color: value ? const Color(0xFF5DC44F) : Colors.black26,
               border: Border.all(color: Colors.white, width: 1.6)),
           child: value
-              ? const Icon(Icons.check, size: 16, color: Colors.white)
+              ? const Icon(AppIcons.check, size: 16, color: Colors.white)
               : null,
         ),
       );
@@ -551,7 +552,7 @@ class _SoundRow extends StatelessWidget {
                     dimension: 20,
                     child: CircularProgressIndicator(strokeWidth: 2))
                 : Icon(
-                    current && audio.playing ? Icons.pause : Icons.play_arrow),
+                    current && audio.playing ? AppIcons.pauseFill : AppIcons.playFill),
           ),
           title: current && max > 0
               ? Slider(
@@ -593,7 +594,7 @@ class NowPlayingBar extends StatelessWidget {
             IconButton(
                 tooltip: audio.playing ? 'Tạm dừng' : 'Phát',
                 onPressed: audio.playOrPause,
-                icon: Icon(audio.playing ? Icons.pause : Icons.play_arrow)),
+                icon: Icon(audio.playing ? AppIcons.pauseFill : AppIcons.playFill)),
             Expanded(
                 child: Text(item.name,
                     maxLines: 1, overflow: TextOverflow.ellipsis)),
@@ -602,7 +603,7 @@ class NowPlayingBar extends StatelessWidget {
             IconButton(
                 tooltip: 'Dừng',
                 onPressed: audio.stop,
-                icon: const Icon(Icons.close)),
+                icon: const Icon(AppIcons.x)),
           ]),
         );
       },
@@ -628,7 +629,7 @@ class UploadBubble extends StatelessWidget {
       shape: shape,
       child: SizedBox(width: 330, child: ListTile(
         leading: failed
-            ? Icon(Icons.error_outline,
+            ? Icon(AppIcons.warningCircle,
                 color: Theme.of(context).colorScheme.error)
             : CircularProgressIndicator(
                 value: task.sent == 0 || task.progress == 1
@@ -644,9 +645,9 @@ class UploadBubble extends StatelessWidget {
             IconButton(
                 tooltip: 'Thử lại',
                 onPressed: onRetry,
-                icon: const Icon(Icons.refresh)),
+                icon: const Icon(AppIcons.arrowsClockwise)),
           IconButton(
-              tooltip: 'Hủy', onPressed: onCancel, icon: const Icon(Icons.close)),
+              tooltip: 'Hủy', onPressed: onCancel, icon: const Icon(AppIcons.x)),
         ]),
       )),
     );
@@ -722,7 +723,7 @@ class _PreviewState extends State<MediaThumb> {
                       radius: 24,
                       backgroundColor: Colors.black45,
                       foregroundColor: Colors.white,
-                      child: Icon(Icons.play_arrow, size: 32))),
+                      child: Icon(AppIcons.playFill, size: 32))),
           ]);
         },
       ),

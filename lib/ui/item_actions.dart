@@ -11,6 +11,7 @@ import '../data/note_store.dart';
 import '../data/uploads.dart';
 import '../platform/audio_player.dart';
 import '../platform/file_actions.dart';
+import 'app_icons.dart';
 import 'dialogs.dart';
 import 'formatted_text.dart';
 import 'media_viewer.dart';
@@ -251,28 +252,28 @@ class ItemActions {
       reactions: quickTags,
       active: item.tags,
       [
-        const TgMenuEntry('reply', Icons.reply_outlined, 'Trả lời'),
-        TgMenuEntry('edit', Icons.edit_outlined,
+        const TgMenuEntry('reply', AppIcons.arrowBendUpLeft, 'Trả lời'),
+        TgMenuEntry('edit', AppIcons.pencilSimple,
             item.kind.isText ? 'Sửa' : 'Sửa chú thích'),
         TgMenuEntry(
             'pin',
-            item.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+            item.pinned ? AppIcons.pushPinFill : AppIcons.pushPin,
             item.pinned ? 'Bỏ ghim' : 'Ghim'),
         if (item.text.isNotEmpty)
-          const TgMenuEntry('copy', Icons.copy_outlined, 'Sao chép chữ'),
-        const TgMenuEntry('open', Icons.open_in_new, 'Mở'),
+          const TgMenuEntry('copy', AppIcons.copy, 'Sao chép chữ'),
+        const TgMenuEntry('open', AppIcons.arrowSquareOut, 'Mở'),
         if (!item.kind.isText) ...[
-          TgMenuEntry('save', Icons.download_outlined, saveLabel),
+          TgMenuEntry('save', AppIcons.downloadSimple, saveLabel),
           const TgMenuEntry(
-              'rename', Icons.drive_file_rename_outline, 'Đổi tên'),
+              'rename', AppIcons.textbox, 'Đổi tên'),
         ],
         const TgMenuEntry(
-            'forward', Icons.shortcut_outlined, 'Chuyển tiếp'),
+            'forward', AppIcons.arrowBendUpRight, 'Chuyển tiếp'),
         if (channels().length > 1)
           const TgMenuEntry(
-              'move', Icons.drive_file_move_outline, 'Chuyển kênh'),
-        const TgMenuEntry('delete', Icons.delete_outline, 'Xóa'),
-        const TgMenuEntry('select', Icons.check_circle_outline, 'Chọn'),
+              'move', AppIcons.folderSimplePlus, 'Chuyển kênh'),
+        const TgMenuEntry('delete', AppIcons.trash, 'Xóa'),
+        const TgMenuEntry('select', AppIcons.checkCircle, 'Chọn'),
       ],
     );
     if (choice == null || !context.mounted) return;

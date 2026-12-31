@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../prefs.dart';
+import 'app_icons.dart';
 import 'tg_widgets.dart';
 
 /// Màu theo Telegram mà ColorScheme không có chỗ chứa.
@@ -133,6 +134,9 @@ ThemeData telegramTheme(Brightness brightness) {
       titleTextStyle: text.titleMedium!
           .copyWith(fontSize: 17, fontWeight: FontWeight.w600),
     ),
+    actionIconTheme: ActionIconThemeData(
+        backButtonIconBuilder: (_) => const Icon(AppIcons.arrowLeft),
+        closeButtonIconBuilder: (_) => const Icon(AppIcons.x)),
     listTileTheme: ListTileThemeData(iconColor: hint),
     popupMenuTheme: PopupMenuThemeData(
       color: surface,
@@ -193,9 +197,21 @@ class ChannelAvatar extends StatelessWidget {
       size: size,
       square: square,
       child: child ??
-          Text(channel.emoji,
-              textScaler: TextScaler.noScaling,
-              style: TextStyle(fontSize: size * .48, height: 1.2)));
+          switch (_defaults[channel.emoji]) {
+            final icon? => Icon(icon, size: size * .54),
+            null => Text(channel.emoji,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(fontSize: size * .48, height: 1.2)),
+          });
+
+  /// Biểu tượng đặt sẵn vẽ bằng icon của app, còn lại giữ emoji.
+  static const _defaults = {
+    '👥': AppIcons.usersThreeFill,
+    '👤': AppIcons.userFill,
+    '📢': AppIcons.megaphoneSimpleFill,
+    '📁': AppIcons.folderFill,
+    '💬': AppIcons.chatCircleFill,
+  };
 }
 
 class GradientCircle extends StatelessWidget {
@@ -250,13 +266,13 @@ class _Doodles extends CustomPainter {
   final Color ink;
 
   static const _icons = [
-    Icons.description_outlined, Icons.photo_camera_outlined, //
-    Icons.favorite_border, Icons.lightbulb_outline, Icons.music_note_outlined,
-    Icons.star_border, Icons.local_cafe_outlined, Icons.edit_outlined,
-    Icons.bookmark_border, Icons.pets_outlined, Icons.cloud_outlined,
-    Icons.cake_outlined, Icons.flight_outlined, Icons.headphones_outlined,
-    Icons.folder_outlined, Icons.umbrella_outlined, Icons.eco_outlined,
-    Icons.sports_esports_outlined, Icons.key_outlined, Icons.anchor_outlined,
+    AppIcons.fileText, AppIcons.camera, //
+    AppIcons.heart, AppIcons.lightbulb, AppIcons.musicNotes,
+    AppIcons.star, AppIcons.coffee, AppIcons.pencilSimple,
+    AppIcons.bookmarkSimple, AppIcons.pawPrint, AppIcons.cloud,
+    AppIcons.cake, AppIcons.airplaneTilt, AppIcons.headphones,
+    AppIcons.folder, AppIcons.umbrella, AppIcons.leaf,
+    AppIcons.gameController, AppIcons.key, AppIcons.anchor,
   ];
 
   @override

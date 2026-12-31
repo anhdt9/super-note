@@ -8,6 +8,7 @@ import '../data/note_store.dart';
 import '../platform/sources.dart';
 import '../platform/voice_recorder.dart';
 import '../prefs.dart';
+import 'app_icons.dart';
 import 'item_bubble.dart';
 import 'tg_widgets.dart';
 
@@ -231,12 +232,12 @@ class _ComposerState extends State<Composer> {
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
           child: Row(children: [
             for (final (icon, color, label, action) in [
-              (Icons.image, const Color(0xFF3D9BE9), 'Thư viện', pickMedia),
-              (Icons.photo_camera, const Color(0xFFE2574C), 'Chụp ảnh',
+              (AppIcons.imageFill, const Color(0xFF3D9BE9), 'Thư viện', pickMedia),
+              (AppIcons.cameraFill, const Color(0xFFE2574C), 'Chụp ảnh',
                   takePhoto),
-              (Icons.videocam, const Color(0xFF9B59D0), 'Quay video',
+              (AppIcons.videoCameraFill, const Color(0xFF9B59D0), 'Quay video',
                   takeVideo),
-              (Icons.insert_drive_file, const Color(0xFF46B963), 'Tệp',
+              (AppIcons.fileFill, const Color(0xFF46B963), 'Tệp',
                   pickFiles),
             ])
               Expanded(
@@ -273,20 +274,20 @@ class _ComposerState extends State<Composer> {
         : Padding(
             padding: const EdgeInsets.fromLTRB(14, 7, 4, 0),
             child: Row(children: [
-              Icon(Icons.reply, color: scheme.primary),
+              Icon(AppIcons.arrowBendUpLeft, color: scheme.primary),
               const SizedBox(width: 12),
               Expanded(child: QuoteStrip(item: widget.replyTo)),
               IconButton(
                   tooltip: 'Bỏ trả lời',
                   onPressed: widget.onCancelReply,
-                  icon: const Icon(Icons.close)),
+                  icon: const Icon(AppIcons.x)),
             ]),
           );
     final recording = recorder == null
         ? null
         : Row(children: [
             const SizedBox(width: 16),
-            Icon(Icons.fiber_manual_record, color: scheme.error, size: 16),
+            Icon(AppIcons.recordFill, color: scheme.error, size: 16),
             const SizedBox(width: 8),
             Expanded(child: Text(formatDuration(recorder.elapsed))),
             TextButton(
@@ -305,9 +306,8 @@ class _ComposerState extends State<Composer> {
                     children: [Expanded(child: recording), _action(scheme)]))
           else
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              _icon(Icons.attach_file, 'Đính kèm tệp',
-                  () => widget.onAttach(pickFiles),
-                  turns: .6),
+              _icon(AppIcons.paperclip, 'Đính kèm tệp',
+                  () => widget.onAttach(pickFiles)),
               Expanded(child: _field()),
               MenuAnchor(
                 alignmentOffset: const Offset(-300, 6),
@@ -318,7 +318,7 @@ class _ComposerState extends State<Composer> {
                   SizedBox(width: 344, height: 320, child: _emojiGrid())
                 ],
                 builder: (context, menu, _) => _icon(
-                    Icons.sentiment_satisfied_alt,
+                    AppIcons.smiley,
                     'Biểu tượng cảm xúc',
                     () => menu.isOpen ? menu.close() : menu.open()),
               ),
@@ -345,8 +345,8 @@ class _ComposerState extends State<Composer> {
                             children: [
                               _icon(
                                   _showEmoji
-                                      ? Icons.keyboard_outlined
-                                      : Icons.sentiment_satisfied_alt,
+                                      ? AppIcons.keyboard
+                                      : AppIcons.smiley,
                                   'Biểu tượng cảm xúc', () {
                                 setState(() => _showEmoji = !_showEmoji);
                                 _showEmoji
@@ -354,9 +354,8 @@ class _ComposerState extends State<Composer> {
                                     : _focus.requestFocus();
                               }),
                               Expanded(child: _field()),
-                              _icon(Icons.attach_file, 'Đính kèm',
-                                  _attachSheet,
-                                  turns: .6),
+                              _icon(AppIcons.paperclip, 'Đính kèm',
+                                  _attachSheet),
                             ]),
                   ]),
             ),
@@ -372,15 +371,14 @@ class _ComposerState extends State<Composer> {
     ]);
   }
 
-  Widget _icon(IconData icon, String tooltip, VoidCallback onPressed,
-          {double turns = 0}) =>
+  Widget _icon(IconData icon, String tooltip, VoidCallback onPressed) =>
       SizedBox(
         height: 48,
         child: IconButton(
             tooltip: tooltip,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
             onPressed: onPressed,
-            icon: Transform.rotate(angle: turns, child: Icon(icon))),
+            icon: Icon(icon)),
       );
 
   /// Nút cuối: gửi khi có chữ, ghi âm khi trống.
@@ -402,7 +400,10 @@ class _ComposerState extends State<Composer> {
                   duration: const Duration(milliseconds: 150),
                   transitionBuilder: (child, animation) =>
                       ScaleTransition(scale: animation, child: child),
-                  child: Icon(send ? Icons.send : Icons.mic_none,
+                  child: Icon(
+                      send
+                          ? AppIcons.paperPlaneRightFill
+                          : AppIcons.microphone,
                       key: ValueKey(send)));
           final onPressed = _sending
               ? null

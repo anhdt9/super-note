@@ -10,6 +10,7 @@ import '../data/models.dart';
 import '../data/note_store.dart';
 import '../data/uploads.dart';
 import '../platform/sources.dart';
+import 'app_icons.dart';
 import 'composer.dart';
 import 'dialogs.dart';
 import 'home_page.dart';
@@ -477,7 +478,7 @@ class ChatViewState extends State<ChatView> {
                 color: scheme.surface.withValues(alpha: .93),
                 child: Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.file_upload_outlined,
+                    Icon(AppIcons.uploadSimple,
                         size: 56, color: scheme.primary),
                     const SizedBox(height: 12),
                     Text('Thả tệp vào đây để gửi',
@@ -586,27 +587,28 @@ class ChatViewState extends State<ChatView> {
             IconButton(
                 tooltip: 'Tìm trong kênh',
                 onPressed: () => setState(() => _searching = true),
-                icon: const Icon(Icons.search)),
+                icon: const Icon(AppIcons.magnifyingGlass)),
             IconButton(
                 tooltip: 'Thông tin kênh',
                 color: _roomForInfo && _infoOpen
                     ? Theme.of(context).colorScheme.primary
                     : null,
                 onPressed: _openInfo,
-                icon: const Icon(Icons.vertical_split_outlined)),
+                icon: Transform.flip(
+                    flipX: true, child: const Icon(AppIcons.sidebarSimple))),
           ],
           Builder(
             builder: (context) => IconButton(
               tooltip: 'Tùy chọn kênh',
-              icon: const Icon(Icons.more_vert),
+              icon: const Icon(AppIcons.dotsThreeVertical),
               onPressed: () async {
                 final box = context.findRenderObject()! as RenderBox;
                 final at = box.localToGlobal(box.size.bottomRight(Offset.zero));
                 if (!isMobile) return widget.onChannelMenu(at);
                 final choice = await showTgMenu(context, at, const [
-                  TgMenuEntry('search', Icons.search, 'Tìm trong kênh'),
-                  TgMenuEntry('info', Icons.info_outline, 'Thông tin kênh'),
-                  TgMenuEntry('more', Icons.tune, 'Quản lý…'),
+                  TgMenuEntry('search', AppIcons.magnifyingGlass, 'Tìm trong kênh'),
+                  TgMenuEntry('info', AppIcons.info, 'Thông tin kênh'),
+                  TgMenuEntry('more', AppIcons.slidersHorizontal, 'Quản lý…'),
                 ]);
                 if (!mounted) return;
                 switch (choice) {
@@ -638,7 +640,7 @@ class ChatViewState extends State<ChatView> {
           IconButton(
               tooltip: 'Tới ngày',
               onPressed: _pickDate,
-              icon: const Icon(Icons.calendar_month_outlined)),
+              icon: const Icon(AppIcons.calendarDots)),
         ],
       );
 
@@ -646,7 +648,7 @@ class ChatViewState extends State<ChatView> {
     final cancel = IconButton(
         tooltip: 'Bỏ chọn',
         onPressed: () => setState(_selected.clear),
-        icon: const Icon(Icons.close));
+        icon: const Icon(AppIcons.x));
     Widget action(IconData icon, String tooltip, VoidCallback onPressed) =>
         IconButton(
             tooltip: tooltip,
@@ -676,19 +678,19 @@ class ChatViewState extends State<ChatView> {
       actions: [
         ...forward,
         if (_selected.length == 1)
-          action(Icons.edit_outlined, 'Sửa', () async {
+          action(AppIcons.pencilSimple, 'Sửa', () async {
             final item = _selectedItems.firstOrNull;
             setState(_selected.clear);
             if (item != null) await widget.actions.edit(context, item, _feed);
           }),
-        action(Icons.copy_outlined, 'Sao chép chữ', () async {
+        action(AppIcons.copy, 'Sao chép chữ', () async {
           await widget.actions.copyText(context, _selectedItems);
           if (mounted) setState(_selected.clear);
         }),
-        action(Icons.drive_file_move_outline, 'Chuyển sang kênh khác',
+        action(AppIcons.folderSimplePlus, 'Chuyển sang kênh khác',
             () => _onSelected(widget.actions.move)),
         if (isMobile)
-          action(Icons.delete_outline, 'Xóa',
+          action(AppIcons.trash, 'Xóa',
               () => _onSelected(widget.actions.delete)),
       ],
     );
@@ -717,12 +719,12 @@ class ChatViewState extends State<ChatView> {
       padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
       child: Row(spacing: 6, children: [
         if (_selected.length == 1)
-          button(Icons.reply, 'Trả lời', () {
+          button(AppIcons.arrowBendUpLeft, 'Trả lời', () {
             final item = _selectedItems.firstOrNull;
             setState(_selected.clear);
             _setReply(item);
           }),
-        button(Icons.shortcut, 'Chuyển tiếp',
+        button(AppIcons.arrowBendUpRight, 'Chuyển tiếp',
             () => _onSelected(widget.actions.forward)),
       ]),
     );
@@ -783,7 +785,7 @@ class ChatViewState extends State<ChatView> {
       IconButton(
         tooltip: 'Bỏ ghim',
         color: scheme.onSurfaceVariant,
-        icon: const Icon(Icons.close, size: 20),
+        icon: const Icon(AppIcons.x, size: 20),
         onPressed: () => widget.actions.guard(context, () async {
           _feed.replace(await widget.store.setPinned(item, false));
           await _loadPinned();
@@ -923,7 +925,7 @@ class ChatViewState extends State<ChatView> {
                             Theme.of(context).colorScheme.onSurfaceVariant,
                         tooltip: 'Xuống mới nhất',
                         onPressed: _toBottom,
-                        child: const Icon(Icons.keyboard_arrow_down, size: 28))
+                        child: const Icon(AppIcons.caretDown, size: 28))
                     : const SizedBox.shrink(),
               ),
             ),

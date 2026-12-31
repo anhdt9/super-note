@@ -6,6 +6,7 @@ import '../data/models.dart';
 import '../data/note_store.dart';
 import '../platform/file_actions.dart';
 import '../prefs.dart';
+import 'app_icons.dart';
 import 'lock_gate.dart';
 import 'telegram_import_page.dart';
 import 'telegram_theme.dart';
@@ -48,7 +49,14 @@ class _SettingsPageState extends State<SettingsPage> {
         width: 32,
         height: 32,
         decoration: BoxDecoration(
-            color: Color(color), borderRadius: BorderRadius.circular(9)),
+            borderRadius: BorderRadius.circular(10),
+            gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(Color(color), Colors.white, .22)!,
+                  Color(color),
+                ])),
         child: Icon(icon, size: 20, color: Colors.white),
       );
 
@@ -96,7 +104,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: GradientCircle(
                       colors: [Color(0xFF72D5FD), Color(0xFF2A9EF1)],
                       size: 84,
-                      child: Icon(Icons.person))),
+                      child: Icon(AppIcons.userFill))),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
                 child: Column(children: [
@@ -116,7 +124,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     final data = snapshot.data;
                     final total = data?.total;
                     return ListTile(
-                      leading: _icon(Icons.cloud, 0xFF3D9BE9),
+                      leading: _icon(AppIcons.cloudFill, 0xFF3D9BE9),
                       title: const Text('Dung lượng Google'),
                       subtitle: data == null
                           ? Text(snapshot.hasError
@@ -143,7 +151,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   FutureBuilder(
                     future: _cacheSize,
                     builder: (context, snapshot) => ListTile(
-                      leading: _icon(Icons.data_usage, 0xFF46B963),
+                      leading: _icon(AppIcons.chartDonutFill, 0xFF46B963),
                       title: const Text('File đã tải trên máy này'),
                       subtitle: Text(
                           '${snapshot.hasData ? formatSize(snapshot.data!) : '…'}'
@@ -157,7 +165,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     const {TargetPlatform.windows, TargetPlatform.macOS}
                         .contains(defaultTargetPlatform))
                   ListTile(
-                    leading: _icon(Icons.move_to_inbox, 0xFFE8973A),
+                    leading: _icon(AppIcons.trayArrowDownFill, 0xFFE8973A),
                     title: const Text('Nhập từ Telegram'),
                     subtitle: const Text(
                         'Giữ nguyên kênh, ngày giờ, chú thích, trả lời, ghim và tệp'),
@@ -193,8 +201,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         onPressed: () => _prefs.accentIndex = i,
                         icon: Icon(
                             i == _prefs.accentIndex
-                                ? Icons.check_circle
-                                : Icons.circle,
+                                ? AppIcons.checkCircleFill
+                                : AppIcons.circleFill,
                             size: 32,
                             color: color),
                       ),
@@ -214,7 +222,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ]),
               _card('Riêng tư', [
                 SwitchListTile(
-                  secondary: _icon(Icons.lock, 0xFF9B59D0),
+                  secondary: _icon(AppIcons.lockSimpleFill, 0xFF9B59D0),
                   title: const Text('Khóa app bằng mã PIN'),
                   subtitle: const Text(
                       'Hỏi mã khi mở app và sau khi rời app 1 phút, trên thiết bị này'),
@@ -223,13 +231,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 if (_prefs.hasPin)
                   ListTile(
-                      leading: _icon(Icons.lock_clock, 0xFF35A7B8),
+                      leading: _icon(AppIcons.timerFill, 0xFF35A7B8),
                       title: const Text('Khóa ngay'),
                       onTap: LockGate.lock),
               ]),
               _card(null, [
                 ListTile(
-                    leading: _icon(Icons.logout, 0xFFE2574C),
+                    leading: _icon(AppIcons.signOutFill, 0xFFE2574C),
                     title: Text('Đăng xuất',
                         style: TextStyle(color: scheme.error)),
                     onTap: widget.onSignOut),

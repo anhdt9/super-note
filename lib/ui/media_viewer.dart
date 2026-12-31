@@ -9,6 +9,7 @@ import '../data/models.dart';
 import '../data/note_store.dart';
 import '../platform/audio_player.dart';
 import '../platform/file_actions.dart';
+import 'app_icons.dart';
 import 'item_bubble.dart';
 import 'tg_widgets.dart';
 
@@ -55,7 +56,7 @@ class _MediaViewerState extends State<MediaViewer> {
       tooltip: saveLabel,
       color: Colors.white,
       onPressed: () => widget.onSave(context, item),
-      icon: const Icon(Icons.download_outlined));
+      icon: const Icon(AppIcons.downloadSimple));
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +119,7 @@ class _MediaViewerState extends State<MediaViewer> {
                           tooltip: 'Trước',
                           color: Colors.white,
                           onPressed: () => _go(-1),
-                          icon: const Icon(Icons.chevron_left, size: 36))),
+                          icon: const Icon(AppIcons.caretLeft, size: 36))),
                 if (_index < widget.items.length - 1)
                   Align(
                       alignment: Alignment.centerRight,
@@ -126,7 +127,7 @@ class _MediaViewerState extends State<MediaViewer> {
                           tooltip: 'Sau',
                           color: Colors.white,
                           onPressed: () => _go(1),
-                          icon: const Icon(Icons.chevron_right, size: 36))),
+                          icon: const Icon(AppIcons.caretRight, size: 36))),
                 if (!isMobile)
                   Align(
                       alignment: Alignment.topRight,
@@ -134,7 +135,7 @@ class _MediaViewerState extends State<MediaViewer> {
                           tooltip: 'Đóng',
                           color: Colors.white,
                           onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close))),
+                          icon: const Icon(AppIcons.x))),
               ]),
             ),
             if (item.body.isNotEmpty)
@@ -297,7 +298,7 @@ class _VideoPageState extends State<_VideoPage> {
               tooltip: state.playing ? 'Tạm dừng' : 'Phát',
               color: Colors.white,
               onPressed: player.playOrPause,
-              icon: Icon(state.playing ? Icons.pause : Icons.play_arrow),
+              icon: Icon(state.playing ? AppIcons.pauseFill : AppIcons.playFill),
             ),
             Text(formatDuration(state.position),
                 style: const TextStyle(color: Colors.white)),

@@ -11,6 +11,7 @@ import '../data/telegram_import.dart';
 import '../data/uploads.dart';
 import '../platform/share_in.dart';
 import '../prefs.dart';
+import 'app_icons.dart';
 import 'channel_info.dart';
 import 'chat_view.dart';
 import 'dialogs.dart';
@@ -328,26 +329,26 @@ class _HomePageState extends State<HomePage> {
     final isTopic = channel.parentId != null;
     final choice = await showTgMenu(context, position, [
       if (channel.id == _groupId)
-        const TgMenuEntry('new', Icons.add_comment_outlined, 'Chủ đề mới'),
+        const TgMenuEntry('new', AppIcons.chatCircleDots, 'Chủ đề mới'),
       TgMenuEntry(
           'pin',
-          channel.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+          channel.pinned ? AppIcons.pushPinFill : AppIcons.pushPin,
           channel.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'),
       TgMenuEntry(
           'archive',
           channel.archived
-              ? Icons.unarchive_outlined
-              : Icons.archive_outlined,
+              ? AppIcons.boxArrowUp
+              : AppIcons.archive,
           channel.archived ? 'Bỏ lưu trữ' : 'Lưu trữ'),
       if (!isTopic) ...[
-        const TgMenuEntry('folders', Icons.folder_outlined, 'Thư mục…'),
+        const TgMenuEntry('folders', AppIcons.folder, 'Thư mục…'),
         if (_topicsOf(channel).isEmpty)
-          TgMenuEntry('topics', Icons.forum_outlined,
+          TgMenuEntry('topics', AppIcons.chatsCircle,
               channel.topics ? 'Tắt chủ đề' : 'Chia thành chủ đề'),
       ],
-      const TgMenuEntry('edit', Icons.edit_outlined, 'Sửa tên, biểu tượng'),
+      const TgMenuEntry('edit', AppIcons.pencilSimple, 'Sửa tên, biểu tượng'),
       TgMenuEntry(
-          'delete', Icons.delete_outline, isTopic ? 'Xóa chủ đề' : 'Xóa kênh',
+          'delete', AppIcons.trash, isTopic ? 'Xóa chủ đề' : 'Xóa kênh',
           danger: true),
     ]);
     if (choice == null || !mounted) return;
@@ -535,9 +536,9 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.all(4),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               for (final (i, (icon, active, label)) in const [
-                (Icons.forum_outlined, Icons.forum, 'Kênh'),
-                (Icons.perm_media_outlined, Icons.perm_media, 'Kho'),
-                (Icons.settings_outlined, Icons.settings, 'Cài đặt'),
+                (AppIcons.chatsCircle, AppIcons.chatsCircleFill, 'Kênh'),
+                (AppIcons.images, AppIcons.imagesFill, 'Kho'),
+                (AppIcons.gearSix, AppIcons.gearSixFill, 'Cài đặt'),
               ].indexed)
                 InkWell(
                   borderRadius: BorderRadius.circular(28),
@@ -595,7 +596,7 @@ class _HomePageState extends State<HomePage> {
           child: GradientCircle(
               colors: [Color(0xFF72D5FD), Color(0xFF2A9EF1)],
               size: 48,
-              child: Icon(Icons.person)),
+              child: Icon(AppIcons.userFill)),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -606,11 +607,11 @@ class _HomePageState extends State<HomePage> {
         ),
         const SizedBox(height: 14),
         const Divider(),
-        item(Icons.campaign_outlined, 'Kênh mới', () {
+        item(AppIcons.megaphoneSimple, 'Kênh mới', () {
           setState(() => _groupId = null);
           _create();
         }),
-        item(Icons.perm_media_outlined, 'Kho chung', () {
+        item(AppIcons.images, 'Kho chung', () {
           Navigator.push(
               context,
               MaterialPageRoute<void>(
@@ -618,17 +619,17 @@ class _HomePageState extends State<HomePage> {
                       _vault(onLeave: () => Navigator.pop(context))));
         }),
         item(
-            Icons.archive_outlined,
+            AppIcons.archive,
             'Đã lưu trữ',
             () => setState(() {
                   _groupId = null;
                   _showArchived = true;
                 })),
-        item(Icons.settings_outlined, 'Cài đặt', _openSettings),
+        item(AppIcons.gearSix, 'Cài đặt', _openSettings),
         if (Prefs.instance.hasPin)
-          item(Icons.lock_outline, 'Khóa app', LockGate.lock),
+          item(AppIcons.lockSimple, 'Khóa app', LockGate.lock),
         SwitchListTile(
-          secondary: const Icon(Icons.dark_mode_outlined),
+          secondary: const Icon(AppIcons.moon),
           title: const Text('Chế độ tối',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           value: dark,
@@ -649,7 +650,7 @@ class _HomePageState extends State<HomePage> {
   Widget _menuButton() => IconButton(
       tooltip: 'Menu',
       onPressed: () => _root.currentState?.openDrawer(),
-      icon: const Icon(Icons.menu));
+      icon: const Icon(AppIcons.list));
 
   Widget _searchField() {
     final scheme = Theme.of(context).colorScheme;
@@ -662,14 +663,14 @@ class _HomePageState extends State<HomePage> {
         hintText: 'Tìm kiếm',
         hintStyle: TextStyle(color: scheme.onSurfaceVariant),
         prefixIcon: isMobile
-            ? Icon(Icons.search, color: scheme.onSurfaceVariant)
+            ? Icon(AppIcons.magnifyingGlass, color: scheme.onSurfaceVariant)
             : null,
         suffixIcon: _results == null
             ? null
             : IconButton(
                 tooltip: 'Xóa tìm kiếm',
                 onPressed: _clearSearch,
-                icon: const Icon(Icons.close, size: 18)),
+                icon: const Icon(AppIcons.x, size: 18)),
         filled: true,
         fillColor: scheme.surfaceContainerHighest,
         isDense: true,
@@ -721,22 +722,22 @@ class _HomePageState extends State<HomePage> {
         IconButton(
             tooltip: 'Bỏ chọn',
             onPressed: () => setState(_picked.clear),
-            icon: const Icon(Icons.close)),
+            icon: const Icon(AppIcons.x)),
         Expanded(child: _title('${_picked.length}')),
         IconButton(
             tooltip: pin ? 'Ghim' : 'Bỏ ghim',
             onPressed: () => all((c) => _update(c.copyWith(pinned: pin))),
-            icon: Icon(pin ? Icons.push_pin_outlined : Icons.push_pin)),
+            icon: Icon(pin ? AppIcons.pushPin : AppIcons.pushPinFill)),
         IconButton(
             tooltip: archive ? 'Lưu trữ' : 'Bỏ lưu trữ',
             onPressed: () => all((c) => _update(c.copyWith(archived: archive))),
             icon: Icon(archive
-                ? Icons.archive_outlined
-                : Icons.unarchive_outlined)),
+                ? AppIcons.archive
+                : AppIcons.boxArrowUp)),
         IconButton(
             tooltip: 'Xóa',
             onPressed: () => all(_delete),
-            icon: const Icon(Icons.delete_outline)),
+            icon: const Icon(AppIcons.trash)),
         if (chosen.length == 1)
           Builder(
             builder: (context) => IconButton(
@@ -748,7 +749,7 @@ class _HomePageState extends State<HomePage> {
                   setState(_picked.clear);
                   _channelMenu(chosen.single, at);
                 },
-                icon: const Icon(Icons.more_vert)),
+                icon: const Icon(AppIcons.dotsThreeVertical)),
           ),
       ]);
     }
@@ -771,7 +772,7 @@ class _HomePageState extends State<HomePage> {
                 setState(() => _groupId = null);
                 _searchFocus.requestFocus();
               },
-              icon: const Icon(Icons.search)),
+              icon: const Icon(AppIcons.magnifyingGlass)),
         Builder(
           builder: (context) => IconButton(
               tooltip: 'Tùy chọn nhóm',
@@ -780,7 +781,7 @@ class _HomePageState extends State<HomePage> {
                 _channelMenu(
                     group, box.localToGlobal(box.size.bottomRight(Offset.zero)));
               },
-              icon: const Icon(Icons.more_vert)),
+              icon: const Icon(AppIcons.dotsThreeVertical)),
         ),
       ]);
     }
@@ -791,7 +792,7 @@ class _HomePageState extends State<HomePage> {
         IconButton(
             tooltip: 'Kênh mới',
             onPressed: _create,
-            icon: const Icon(Icons.edit_square, size: 20)),
+            icon: const Icon(AppIcons.notePencil, size: 20)),
       ]);
     }
     return Column(children: [
@@ -807,7 +808,7 @@ class _HomePageState extends State<HomePage> {
             IconButton(
                 tooltip: 'Khóa app',
                 onPressed: LockGate.lock,
-                icon: const Icon(Icons.lock_open_outlined)),
+                icon: const Icon(AppIcons.lockSimpleOpen)),
         ]),
       ),
       Padding(
@@ -839,8 +840,8 @@ class _HomePageState extends State<HomePage> {
                   tooltip: _groupId == null ? 'Kênh mới' : 'Chủ đề mới',
                   onPressed: _create,
                   child: Icon(_groupId == null
-                      ? Icons.edit
-                      : Icons.add_comment)),
+                      ? AppIcons.pencilSimpleFill
+                      : AppIcons.notePencilFill)),
             ),
       body: IconTheme.merge(
         data: IconThemeData(color: scheme.onSurfaceVariant),
@@ -930,7 +931,7 @@ class _HomePageState extends State<HomePage> {
                   ? scheme.primary.withValues(alpha: .12)
                   : null,
               child: Column(children: [
-                Icon(folder == null ? Icons.forum : Icons.folder,
+                Icon(folder == null ? AppIcons.chatsCircleFill : AppIcons.folderFill,
                     size: 28,
                     color: folder == _folder
                         ? scheme.primary
@@ -1024,7 +1025,7 @@ class _HomePageState extends State<HomePage> {
                   avatar: GradientCircle(
                       colors: const [Color(0xFFB8C2CC), Color(0xFF9AA6B2)],
                       size: isMobile ? 56 : 46,
-                      child: const Icon(Icons.archive)),
+                      child: const Icon(AppIcons.archiveFill)),
                   title: 'Đã lưu trữ',
                   lines: [
                     Text(archived.map((c) => c.name).join(', '),
@@ -1091,9 +1092,7 @@ class _HomePageState extends State<HomePage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: lines)),
                     if (pinned)
-                      Transform.rotate(
-                          angle: .6,
-                          child: Icon(Icons.push_pin, size: 15, color: hint)),
+                      Icon(AppIcons.pushPinFill, size: 15, color: hint),
                   ]),
                 ),
               ]),
@@ -1176,7 +1175,7 @@ class _HomePageState extends State<HomePage> {
           ? const _Picked()
           : compact
               ? general
-                  ? const Icon(Icons.tag, size: 19)
+                  ? const Icon(AppIcons.hash, size: 19)
                   : Text(c.emoji, style: const TextStyle(fontSize: 16))
               : null,
       title: general ? 'Chung' : c.name,
@@ -1184,7 +1183,7 @@ class _HomePageState extends State<HomePage> {
           ? null
           : Row(mainAxisSize: MainAxisSize.min, children: [
               if (latest.sender == null)
-                Icon(Icons.done_all,
+                Icon(AppIcons.checks,
                     size: 16,
                     color: selected ? Colors.white : TgColors.of(context).meta),
               const SizedBox(width: 3),
@@ -1277,7 +1276,7 @@ class _Picked extends StatelessWidget {
             color: const Color(0xFF5DC44F),
             border: Border.all(
                 color: Theme.of(context).colorScheme.surface, width: 2)),
-        child: const Icon(Icons.check, size: 13, color: Colors.white),
+        child: const Icon(AppIcons.check, size: 13, color: Colors.white),
       );
 }
 

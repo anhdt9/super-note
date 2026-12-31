@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/feed.dart';
 import '../data/models.dart';
 import '../data/note_store.dart';
+import 'app_icons.dart';
 import 'dialogs.dart';
 import 'home_page.dart';
 import 'item_actions.dart';
@@ -11,13 +12,13 @@ import 'telegram_theme.dart';
 import 'tg_widgets.dart';
 
 const _kinds = [
-  ('Ảnh & video', 'ảnh và video', Icons.image_outlined,
+  ('Ảnh & video', 'ảnh và video', AppIcons.image,
       {ItemKind.photo, ItemKind.video}),
-  ('Tệp', 'tệp', Icons.insert_drive_file_outlined, {ItemKind.file}),
-  ('Link', 'link', Icons.link, {ItemKind.link}),
-  ('Nhạc', 'bài nhạc', Icons.music_note_outlined, {ItemKind.audio}),
-  ('Ghi âm', 'ghi âm', Icons.mic_none, {ItemKind.voice}),
-  ('Ghi chú', 'ghi chú', Icons.notes, {ItemKind.note}),
+  ('Tệp', 'tệp', AppIcons.file, {ItemKind.file}),
+  ('Link', 'link', AppIcons.linkSimple, {ItemKind.link}),
+  ('Nhạc', 'bài nhạc', AppIcons.musicNotes, {ItemKind.audio}),
+  ('Ghi âm', 'ghi âm', AppIcons.microphone, {ItemKind.voice}),
+  ('Ghi chú', 'ghi chú', AppIcons.note, {ItemKind.note}),
 ];
 
 /// Trang thông tin kênh: cột thứ ba trên máy tính, cả màn hình trên điện
@@ -76,15 +77,15 @@ class _ChannelInfoState extends State<ChannelInfo> {
         const SizedBox(height: 14),
         Row(spacing: 8, children: [
           ActionCard(
-              icon: Icons.search,
+              icon: AppIcons.magnifyingGlass,
               label: 'Tìm',
               onTap: (_) => _leave(widget.onSearch)),
           ActionCard(
-              icon: Icons.tune,
+              icon: AppIcons.slidersHorizontal,
               label: 'Sửa',
               onTap: (_) => widget.onEdit?.call()),
           ActionCard(
-              icon: Icons.more_horiz,
+              icon: AppIcons.dotsThree,
               label: 'Khác',
               onTap: (at) => widget.onMenu?.call(at)),
         ]),
@@ -150,7 +151,7 @@ class _ChannelInfoState extends State<ChannelInfo> {
                   IconButton(
                       tooltip: 'Đóng khung thông tin',
                       onPressed: widget.onClose,
-                      icon: const Icon(Icons.close)),
+                      icon: const Icon(AppIcons.x)),
                 ]),
               ),
               if (open == null) _header(channel!),
@@ -288,7 +289,7 @@ class _MediaTabState extends State<_MediaTab>
                       trailing: IconButton(
                           tooltip: 'Xem trong kênh',
                           onPressed: () => _show(item),
-                          icon: const Icon(Icons.chat_bubble_outline)),
+                          icon: const Icon(AppIcons.chatCircle)),
                     );
                   },
                 ),

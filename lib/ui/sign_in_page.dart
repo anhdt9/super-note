@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/session.dart';
+import 'app_icons.dart';
 
 class SignInPage extends StatelessWidget {
   const SignInPage({super.key, required this.session});
@@ -13,7 +14,7 @@ class SignInPage extends StatelessWidget {
     }
     final scheme = Theme.of(context).colorScheme;
     return _Centered(children: [
-      Icon(Icons.cloud_done_outlined, size: 72, color: scheme.primary),
+      Image.asset('assets/logo.png', width: 96, height: 96),
       const SizedBox(height: 16),
       Text('Super Note', style: Theme.of(context).textTheme.headlineMedium),
       const SizedBox(height: 8),
@@ -29,14 +30,14 @@ class SignInPage extends StatelessWidget {
       if (session.canRetry) ...[
         FilledButton.icon(
           onPressed: session.start,
-          icon: const Icon(Icons.refresh),
+          icon: const Icon(AppIcons.arrowsClockwise),
           label: const Text('Thử lại'),
         ),
         const SizedBox(height: 8),
       ],
       FilledButton.icon(
         onPressed: session.busy ? null : session.signIn,
-        icon: const Icon(Icons.login),
+        icon: const Icon(AppIcons.signIn),
         label: Text(session.busy
             ? 'Đang chờ trình duyệt…'
             : 'Đăng nhập bằng Google'),
@@ -51,7 +52,7 @@ class SetupPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Centered(children: [
-        const Icon(Icons.settings_outlined, size: 64),
+        const Icon(AppIcons.gearSix, size: 64),
         const SizedBox(height: 16),
         Text('Chưa kết nối Google Drive',
             style: Theme.of(context).textTheme.headlineSmall,

@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_icons.dart';
 import 'item_actions.dart';
 
 /// Cú pháp như Telegram: **đậm** __nghiêng__ ~~gạch~~ ||ẩn|| `mã`,
@@ -188,7 +189,7 @@ class _FormattedTextState extends State<FormattedText> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                      done ? Icons.check_box : Icons.check_box_outline_blank,
+                      done ? AppIcons.checkSquareFill : AppIcons.square,
                       size: 20,
                       color: scheme.primary),
                   const SizedBox(width: 6),

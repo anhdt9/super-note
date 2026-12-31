@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../prefs.dart';
+import 'app_icons.dart';
 
 /// Che toàn bộ app bằng mã PIN khi mở app hoặc sau khi rời app 1 phút.
 class LockGate extends StatefulWidget {
@@ -154,7 +155,7 @@ class _LockGateState extends State<LockGate> {
         child: Center(
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.lock_outline, size: 48, color: scheme.primary),
+              Icon(AppIcons.lockSimple, size: 48, color: scheme.primary),
               const SizedBox(height: 12),
               const Text('Nhập mã PIN'),
               const SizedBox(height: 16),
@@ -163,7 +164,7 @@ class _LockGateState extends State<LockGate> {
                   Padding(
                     padding: const EdgeInsets.all(8),
                     child: Icon(
-                        i < _pin.length ? Icons.circle : Icons.circle_outlined,
+                        i < _pin.length ? AppIcons.circleFill : AppIcons.circle,
                         size: 16,
                         color: scheme.primary),
                   ),
@@ -179,7 +180,7 @@ class _LockGateState extends State<LockGate> {
               Row(mainAxisSize: MainAxisSize.min, children: [
                 const SizedBox.square(dimension: 76),
                 digit('0'),
-                key(const Icon(Icons.backspace_outlined), _erase, 'Xóa'),
+                key(const Icon(AppIcons.backspace), _erase, 'Xóa'),
               ]),
               TextButton(
                   onPressed: _forgot,

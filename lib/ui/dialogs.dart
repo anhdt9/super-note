@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../data/note_store.dart';
+import 'app_icons.dart';
 
 const channelEmojis = [
   '📁', '💼', '🏠', '🧾', '📚', '🖼️', '🎬', '🎵', '💡', '❤️', //
@@ -210,7 +211,7 @@ Future<Set<String>?> showFolderDialog(
                   suffixIcon: IconButton(
                       tooltip: 'Thêm',
                       onPressed: add,
-                      icon: const Icon(Icons.add)),
+                      icon: const Icon(AppIcons.plus)),
                 ),
                 onSubmitted: (_) => add(),
               ),
@@ -254,11 +255,11 @@ Future<Channel?> showChannelPicker(
     );
 
 IconData kindIcon(ItemKind kind) => switch (kind) {
-      ItemKind.photo => Icons.image_outlined,
-      ItemKind.video => Icons.movie_outlined,
-      ItemKind.audio => Icons.audiotrack_outlined,
-      ItemKind.voice => Icons.mic_none,
-      ItemKind.file => Icons.insert_drive_file_outlined,
-      ItemKind.link => Icons.link,
-      ItemKind.note => Icons.notes,
+      ItemKind.photo => AppIcons.image,
+      ItemKind.video => AppIcons.filmStrip,
+      ItemKind.audio => AppIcons.musicNote,
+      ItemKind.voice => AppIcons.microphone,
+      ItemKind.file => AppIcons.file,
+      ItemKind.link => AppIcons.linkSimple,
+      ItemKind.note => AppIcons.note,
     };

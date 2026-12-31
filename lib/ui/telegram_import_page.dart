@@ -5,6 +5,7 @@ import '../auth/google_auth.dart';
 import '../data/models.dart';
 import '../data/note_store.dart';
 import '../data/telegram_import.dart';
+import 'app_icons.dart';
 
 class TelegramImportPage extends StatefulWidget {
   const TelegramImportPage(
@@ -104,7 +105,7 @@ class _TelegramImportPageState extends State<TelegramImportPage> {
           ),
         FilledButton.icon(
           onPressed: _reading ? null : _pick,
-          icon: const Icon(Icons.folder_open),
+          icon: const Icon(AppIcons.folderOpen),
           label: Text(_reading ? 'Đang đọc…' : 'Chọn thư mục export'),
         ),
       ]);
