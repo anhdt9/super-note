@@ -93,8 +93,9 @@ File bạn tự thả vào thư mục này qua trang Drive **không hiện** tro
 ## Giới hạn hiện tại
 
 - Cần có mạng, chưa có chế độ offline.
-- Web: đăng nhập được nhớ tới khi đăng xuất. Google chỉ cấp phiên khoảng 1 giờ, app tự gia hạn khi đang dùng; mở lại sau hơn 1 giờ thì bấm Đăng nhập một lần. File tải về được gom trong bộ nhớ
-  trước khi lưu, nên không hợp với file rất lớn.
+- Web: đăng nhập được nhớ tới khi đăng xuất. Google chỉ cấp phiên khoảng 1 giờ, app tự gia hạn khi đang dùng; mở lại sau hơn 1 giờ thì bấm Đăng nhập một lần. File đã mở được giữ
+  trong trình duyệt (tối đa 1 GB) nên lần sau không tải lại; lần tải đầu gom trong bộ nhớ, không
+  hợp với file rất lớn.
 - Tải lên bị dừng nếu đóng app giữa chừng.
 - Mã PIN và bản nháp chỉ nằm trên từng thiết bị. Mã PIN che màn hình, không mã hóa dữ liệu.
 - Thay đổi từ thiết bị khác hiện ra sau tối đa khoảng 30 giây.

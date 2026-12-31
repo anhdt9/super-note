@@ -147,7 +147,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       title: const Text('File đã tải trên máy này'),
                       subtitle: Text(
                           '${snapshot.hasData ? formatSize(snapshot.data!) : '…'}'
-                          ' / tối đa 2 GB. Xóa ở đây không ảnh hưởng Drive.'),
+                          ' / tối đa ${kIsWeb ? 1 : 2} GB. Xóa ở đây không ảnh hưởng Drive.'),
                       trailing: TextButton(
                           onPressed: _clearCache, child: const Text('Xóa')),
                     ),
