@@ -105,6 +105,7 @@ abstract final class AppIcons {
   static const umbrella = IconData(0xe684, fontFamily: _line);
   static const uploadSimple = IconData(0xe4c0, fontFamily: _line);
   static const userFill = IconData(0xe4c2, fontFamily: _fill);
+  static const videoCamera = IconData(0xe4da, fontFamily: _line);
   static const videoCameraFill = IconData(0xe4da, fontFamily: _fill);
   static const warningCircle = IconData(0xe4e2, fontFamily: _line);
   static const x = IconData(0xe4f6, fontFamily: _line);

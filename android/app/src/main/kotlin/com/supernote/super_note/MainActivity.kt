@@ -16,11 +16,14 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterActivity() {
     private var pending: Intent? = null
     private var picking: MethodChannel.Result? = null
+    private var gallery: Gallery? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         // Mở lại từ danh sách app gần đây thì intent cũ không được tính lần nữa.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) remember(intent)
+        val media = Gallery(this, ::copy).also { gallery = it }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "super_note/gallery").setMethodCallHandler(media)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "super_note/share")
             .setMethodCallHandler { call, result ->
                 if (call.method == "pick") return@setMethodCallHandler pick(call.arguments(), result)
@@ -29,6 +32,17 @@ class MainActivity : FlutterActivity() {
                 pending = null
                 answer(result) { read(shared) }
             }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        if (gallery?.onPermissions(requestCode) != true) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
+    }
+
+    override fun onDestroy() {
+        gallery?.close()
+        super.onDestroy()
     }
 
     private fun answer(result: MethodChannel.Result, work: () -> Any?) {

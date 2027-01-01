@@ -5,10 +5,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../data/note_store.dart';
+import '../platform/device_gallery.dart';
 import '../platform/sources.dart';
 import '../platform/voice_recorder.dart';
 import '../prefs.dart';
 import 'app_icons.dart';
+import 'attach_sheet.dart';
 import 'item_bubble.dart';
 import 'tg_widgets.dart';
 
@@ -37,8 +39,8 @@ class Composer extends StatefulWidget {
 
   /// Đưa vào hàng đợi gửi, vốn nằm trên đĩa nên không mất chữ khi lỗi mạng.
   final void Function(String text) onSend;
-  final Future<void> Function(Future<List<UploadSource>> Function() pick)
-      onAttach;
+  final Future<void> Function(Future<List<UploadSource>> Function() pick,
+      {String? caption}) onAttach;
   final void Function(UploadSource) onVoice;
   final void Function(String) onError;
 
@@ -234,6 +236,14 @@ class _ComposerState extends State<Composer> {
       );
 
   Future<void> _attachSheet() async {
+    if (DeviceGallery.supported) {
+      _focus.unfocus();
+      final chosen = await showAttachSheet(context);
+      if (chosen != null && mounted) {
+        await widget.onAttach(chosen.pick, caption: chosen.caption);
+      }
+      return;
+    }
     final pick = await showModalBottomSheet<
         Future<List<UploadSource>> Function()>(
       context: context,

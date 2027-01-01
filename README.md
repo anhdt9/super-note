@@ -12,6 +12,8 @@ Google Drive của **một tài khoản chủ duy nhất**. Chạy trên Android
   `- [ ] việc cần làm`. Phím tắt: Ctrl+B, Ctrl+I, Ctrl+Shift+X/M/P.
 - **Media**: xem ảnh toàn màn hình, phát video và nhạc trong app, đổi tốc độ, ghi âm.
 - **Gửi**: chọn file, kéo thả, dán ảnh bằng Ctrl+V, nút Chia sẻ từ app khác (Android).
+- **Bảng đính kèm trên Android**: lưới ảnh và video của máy, chọn nhiều kèm chú thích, xem trước, lọc
+  theo album, gửi dạng tệp. App xin quyền xem ảnh và video; từ chối thì vẫn dùng được bộ chọn của máy.
 - **Tìm**: mọi kênh, trong một kênh, tới một ngày, kho của kênh theo từng loại.
 - **Cài đặt**: sáng/tối, màu, cỡ chữ, khóa mã PIN, dung lượng Google.
 

@@ -37,7 +37,10 @@ Future<List<UploadSource>> takeVideo() async =>
 
 /// [name] thay cho tên của file tạm, khi biết tên gốc.
 Future<List<UploadSource>> toSources(List<XFile> files,
-        {String? name, bool temporary = false}) async => [
+        {String? name,
+        bool temporary = false,
+        ItemKind? kind,
+        Duration? duration}) async => [
       for (final file in files)
         UploadSource(
           name: name ?? file.name,
@@ -46,6 +49,8 @@ Future<List<UploadSource>> toSources(List<XFile> files,
           open: () => readInChunks(file),
           path: kIsWeb ? null : file.path,
           temporary: temporary,
+          kind: kind,
+          duration: duration,
         ),
     ];
 

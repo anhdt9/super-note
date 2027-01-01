@@ -112,10 +112,9 @@ class _MediaViewerState extends State<MediaViewer> {
                   itemBuilder: (_, i) {
                     final item = widget.items[i];
                     return item.kind == ItemKind.video
-                        ? _VideoPage(
+                        ? VideoPage(
                             key: ValueKey(item.id),
-                            store: widget.store,
-                            item: item,
+                            source: () => playable(widget.store, item),
                             active: i == _index)
                         : _PhotoPage(
                             key: ValueKey(item.id),
@@ -283,21 +282,16 @@ class _PhotoPageState extends State<_PhotoPage> {
       );
 }
 
-class _VideoPage extends StatefulWidget {
-  const _VideoPage(
-      {super.key,
-      required this.store,
-      required this.item,
-      required this.active});
-  final NoteStore store;
-  final Item item;
+class VideoPage extends StatefulWidget {
+  const VideoPage({super.key, required this.source, required this.active});
+  final Future<({String url, Map<String, String>? headers})> Function() source;
   final bool active;
 
   @override
-  State<_VideoPage> createState() => _VideoPageState();
+  State<VideoPage> createState() => _VideoPageState();
 }
 
-class _VideoPageState extends State<_VideoPage> {
+class _VideoPageState extends State<VideoPage> {
   Player? _player;
   VideoController? _controller;
   StreamSubscription<String>? _errors;
@@ -312,7 +306,7 @@ class _VideoPageState extends State<_VideoPage> {
   }
 
   @override
-  void didUpdateWidget(_VideoPage old) {
+  void didUpdateWidget(VideoPage old) {
     super.didUpdateWidget(old);
     if (old.active && !widget.active) _player?.pause();
     if (widget.active && _player == null) _open();
@@ -338,7 +332,7 @@ class _VideoPageState extends State<_VideoPage> {
           setState(() => _error = e);
         }
       });
-      final source = await playable(widget.store, widget.item);
+      final source = await widget.source();
       if (!mounted) return;
       setState(() {});
       await player.open(Media(source.url, httpHeaders: source.headers),

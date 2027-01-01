@@ -355,19 +355,21 @@ class ChatViewState extends State<ChatView> {
     if (_scroll.isAttached) _scroll.jumpTo(index: 0);
   }
 
-  Future<void> attach(Future<List<UploadSource>> Function() pick) =>
+  /// [caption] null thì hỏi chú thích trước khi gửi.
+  Future<void> attach(Future<List<UploadSource>> Function() pick,
+          {String? caption}) =>
       widget.actions.guard(context, () async {
         final sources = await pick();
         if (sources.isEmpty || !mounted) return;
-        final caption = await showSendDialog(context, sources);
-        if (caption == null) {
+        final text = caption ?? await showSendDialog(context, sources);
+        if (text == null) {
           for (final source in sources) {
             unawaited(discardSource(source));
           }
           return;
         }
         if (!mounted) return;
-        _upload(sources, caption);
+        _upload(sources, text);
       });
 
   void _upload(List<UploadSource> sources, String caption) {
