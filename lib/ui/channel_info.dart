@@ -243,7 +243,8 @@ class _MediaTabState extends State<_MediaTab>
                   : const CircularProgressIndicator());
         }
         void open(Item item) =>
-            actions.open(context, item, siblings: items);
+            actions.open(context, item,
+                siblings: items, scope: 'info');
         return NotificationListener<ScrollNotification>(
           onNotification: (n) {
             if (n.metrics.extentAfter < 600 && _feed.error == null) {
@@ -264,7 +265,12 @@ class _MediaTabState extends State<_MediaTab>
                     onLongPress: () => _show(items[i]),
                     onSecondaryTap: () => _show(items[i]),
                     child:
-                        MediaThumb(item: items[i], store: widget.page.store),
+                        MediaHero(
+                            scope: 'info',
+                            item: items[i],
+                            store: widget.page.store,
+                            child: MediaThumb(
+                                item: items[i], store: widget.page.store)),
                   ),
                 )
               : ListView.builder(

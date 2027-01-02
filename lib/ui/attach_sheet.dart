@@ -11,6 +11,7 @@ import '../platform/device_gallery.dart';
 import '../platform/sources.dart';
 import 'app_icons.dart';
 import 'media_viewer.dart';
+import 'tg_motion.dart';
 import 'tg_widgets.dart';
 
 /// Thứ người dùng đã chọn. [caption] null: còn phải hỏi chú thích.
@@ -24,6 +25,7 @@ Future<Attachment?> showAttachSheet(BuildContext context) =>
     showModalBottomSheet<Attachment>(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: Motion.sheet,
       // Kéo thả do chính lưới ảnh lo, để kéo lên thì mở rộng bảng.
       enableDrag: false,
       backgroundColor: Colors.transparent,

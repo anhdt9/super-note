@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/models.dart';
 import '../data/note_store.dart';
 import 'app_icons.dart';
+import 'tg_motion.dart';
 
 const channelEmojis = [
   '📁', '💼', '🏠', '🧾', '📚', '🖼️', '🎬', '🎵', '💡', '❤️', //
@@ -14,7 +15,7 @@ Future<({String name, String emoji})?> showChannelDialog(BuildContext context,
     {Channel? channel, String noun = 'kênh'}) {
   final name = TextEditingController(text: channel?.name);
   var emoji = channel?.emoji ?? channelEmojis.first;
-  return showDialog(
+  return showTgDialog(
     context: context,
     builder: (context) => StatefulBuilder(builder: (context, setState) {
       void submit() {
@@ -73,7 +74,7 @@ Future<String?> showTextDialog(BuildContext context,
     bool multiline = false,
     bool allowEmpty = false}) {
   final controller = TextEditingController(text: initial);
-  return showDialog(
+  return showTgDialog(
     context: context,
     builder: (context) {
       void submit() {
@@ -108,7 +109,7 @@ Future<bool> confirm(BuildContext context,
         {required String title,
         required String message,
         required String action}) async =>
-    await showDialog<bool>(
+    await showTgDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
@@ -129,7 +130,7 @@ Future<bool> confirm(BuildContext context,
 Future<String?> showSendDialog(
     BuildContext context, List<UploadSource> sources) {
   final caption = TextEditingController();
-  return showDialog(
+  return showTgDialog(
     context: context,
     builder: (context) => AlertDialog(
       title: Text('Gửi ${sources.length} tệp'),
@@ -175,7 +176,7 @@ Future<Set<String>?> showFolderDialog(
   final selected = {...channel.folders};
   final folders = {...all, ...selected};
   final input = TextEditingController();
-  return showDialog(
+  return showTgDialog(
     context: context,
     builder: (context) => StatefulBuilder(builder: (context, setState) {
       void add() {
@@ -236,7 +237,7 @@ Future<Set<String>?> showFolderDialog(
 
 Future<Channel?> showChannelPicker(
         BuildContext context, List<Channel> channels, String title) =>
-    showDialog(
+    showTgDialog(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text(title),

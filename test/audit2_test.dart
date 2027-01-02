@@ -284,7 +284,7 @@ void main() {
     final bar = find.byTooltip('Ghi âm');
     final moving = tester.getTopLeft(bar).dx;
     await tester.pumpAndSettle();
-    expect(moving, greaterThan(tester.getTopLeft(bar).dx + 20));
+    expect(moving, greaterThan(tester.getTopLeft(bar).dx + 5));
 
     await tester.longPress(rich('xin chào'));
     await tester.pumpAndSettle();

@@ -13,6 +13,8 @@ class AudioController extends ChangeNotifier {
   Player? _player;
   Item? item;
   bool playing = false, loading = false;
+  List<Item> _queue = const [];
+  NoteStore? _store;
   Duration position = Duration.zero, duration = Duration.zero;
   double speed = 1;
 
@@ -27,7 +29,7 @@ class AudioController extends ChangeNotifier {
       if (v > Duration.zero) _update(() => duration = v);
     });
     player.stream.completed.listen((done) {
-      if (done) stop();
+      if (done) _advance();
     });
     return player;
   }
@@ -38,10 +40,42 @@ class AudioController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> toggle(NoteStore store, Item target) async {
+  /// Nghe xong một tin thì phát tiếp tin cùng loại gửi ngay sau nó.
+  Future<void> _advance() async {
+    final done = item, store = _store;
+    final next = done == null ? null : nextSound(_queue, done);
+    if (next == null || store == null) return stop();
+    try {
+      await _play(store, next);
+    } catch (_) {
+      stop();
+    }
+  }
+
+  @visibleForTesting
+  static Item? nextSound(List<Item> items, Item done) {
+    final later = items
+        .where((i) =>
+            i.kind == done.kind &&
+            i.channelId == done.channelId &&
+            i.createdAt.isAfter(done.createdAt))
+        .toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return later.firstOrNull;
+  }
+
+  /// [siblings]: các mục cùng danh sách, để phát nối tiếp.
+  Future<void> toggle(NoteStore store, Item target,
+      {List<Item> siblings = const []}) async {
     if (loading) return;
+    if (item?.id == target.id) return _ensure().playOrPause();
+    _queue = siblings;
+    _store = store;
+    await _play(store, target);
+  }
+
+  Future<void> _play(NoteStore store, Item target) async {
     final player = _ensure();
-    if (item?.id == target.id) return player.playOrPause();
     item = target;
     loading = true;
     position = Duration.zero;

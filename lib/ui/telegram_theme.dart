@@ -1,7 +1,6 @@
 import 'dart:math';
+import 'dart:ui' as ui;
 
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoPageTransitionsBuilder;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +8,7 @@ import '../data/models.dart';
 import '../prefs.dart';
 import 'app_icons.dart';
 import 'tg_metrics.dart';
+import 'tg_motion.dart';
 import 'tg_widgets.dart';
 
 /// Màu theo Telegram mà ColorScheme không có chỗ chứa.
@@ -153,10 +153,10 @@ ThemeData telegramTheme(Brightness brightness) {
   final base = ThemeData(
       colorScheme: scheme,
       extensions: [colors],
-      // Telegram trượt màn hình từ phải sang, và vuốt từ mép trái để quay lại.
+      // Vuốt từ mép trái để quay lại dùng được trên mọi máy.
       pageTransitionsTheme: PageTransitionsTheme(builders: {
         for (final platform in TargetPlatform.values)
-          platform: const CupertinoPageTransitionsBuilder()
+          platform: TgPageTransitions(slides: platform == TargetPlatform.iOS)
       }));
   // Telegram không giãn chữ như Material.
   TextStyle? tight(TextStyle? style) => style?.copyWith(letterSpacing: 0);
@@ -297,26 +297,83 @@ class GradientCircle extends StatelessWidget {
       );
 }
 
-/// Nền khung chat: dải màu và các hình vẽ nhỏ rải đều.
+/// Nền khung chat: bốn mảng màu loang vào nhau và các hình vẽ nhỏ rải đều.
 class Wallpaper extends StatelessWidget {
-  const Wallpaper({super.key, required this.child});
+  const Wallpaper({super.key, required this.child, this.turn = 0});
   final Widget child;
+
+  /// Tăng một nấc mỗi lần gửi tin: các mảng màu dời chỗ như Telegram.
+  final int turn;
 
   @override
   Widget build(BuildContext context) {
     final colors = TgColors.of(context);
     return Stack(fit: StackFit.expand, children: [
-      RepaintBoundary(
-          child: CustomPaint(
-              painter: _Doodles(colors.wallpaper, colors.pattern))),
+      TweenAnimationBuilder(
+          tween: Tween(end: turn.toDouble()),
+          duration: const Duration(milliseconds: 500),
+          curve: Motion.quint,
+          builder: (_, turn, _) => RepaintBoundary(
+              child: CustomPaint(painter: _Colors(colors.wallpaper, turn)))),
+      RepaintBoundary(child: CustomPaint(painter: _Doodles(colors.pattern))),
       child,
     ]);
   }
 }
 
-class _Doodles extends CustomPainter {
-  _Doodles(this.colors, this.ink);
+/// Mỗi điểm pha bốn màu theo khoảng cách tới bốn tâm đang đi vòng quanh.
+class _Colors extends CustomPainter {
+  _Colors(this.colors, this.turn);
   final List<Color> colors;
+  final double turn;
+
+  static const _stops = [
+    Offset(.80, .10), Offset(.60, .20), Offset(.35, .25), Offset(.25, .60), //
+    Offset(.20, .90), Offset(.40, .80), Offset(.65, .75), Offset(.75, .40),
+  ];
+  static const _columns = 12, _rows = 18;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final step = turn.floor(), part = turn - step;
+    final centers = [
+      for (var i = 0; i < colors.length; i++)
+        Offset.lerp(_stops[(step + i * 2) % 8], _stops[(step + i * 2 + 1) % 8],
+            part)!
+    ];
+    final points = <Offset>[], mixed = <Color>[], corners = <int>[];
+    for (var y = 0; y <= _rows; y++) {
+      for (var x = 0; x <= _columns; x++) {
+        final at = Offset(x / _columns, y / _rows);
+        var sum = .0, r = .0, g = .0, b = .0;
+        for (final (i, color) in colors.indexed) {
+          final w = pow(max(.02, .95 - (centers[i] - at).distance), 4);
+          sum += w;
+          r += color.r * w;
+          g += color.g * w;
+          b += color.b * w;
+        }
+        points.add(at.scale(size.width, size.height));
+        mixed.add(Color.from(
+            alpha: 1, red: r / sum, green: g / sum, blue: b / sum));
+        if (x == _columns || y == _rows) continue;
+        final a = y * (_columns + 1) + x, c = a + _columns + 1;
+        corners.addAll([a, a + 1, c, a + 1, c + 1, c]);
+      }
+    }
+    canvas.drawVertices(
+        ui.Vertices(ui.VertexMode.triangles, points,
+            colors: mixed, indices: corners),
+        BlendMode.dst,
+        Paint());
+  }
+
+  @override
+  bool shouldRepaint(_Colors old) => old.turn != turn || old.colors != colors;
+}
+
+class _Doodles extends CustomPainter {
+  _Doodles(this.ink);
   final Color ink;
 
   static const _icons = [
@@ -331,15 +388,7 @@ class _Doodles extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.clipRect(rect);
-    canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = LinearGradient(
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
-              colors: colors).createShader(rect));
+    canvas.clipRect(Offset.zero & size);
     final glyphs = [
       for (final icon in _icons)
         TextPainter(
@@ -381,7 +430,7 @@ class _Doodles extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Doodles old) => old.ink != ink || old.colors != colors;
+  bool shouldRepaint(_Doodles old) => old.ink != ink;
 }
 
 /// Nhãn nhỏ nổi trên hình nền: ngày, thông báo trống.

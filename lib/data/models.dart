@@ -141,6 +141,7 @@ class Item {
     this.replyTo,
     this.albumId,
     this.pinned = false,
+    this.edited = false,
     this.tags = const {},
     this.duration,
     this.waveform,
@@ -167,6 +168,9 @@ class Item {
   /// Các ảnh/video gửi cùng lúc có chung albumId.
   final String? albumId;
   final bool pinned;
+
+  /// Chữ đã được sửa sau khi gửi.
+  final bool edited;
 
   /// Biểu cảm gắn lên mục, dùng như nhãn để lọc.
   final Set<String> tags;
@@ -208,6 +212,7 @@ class Item {
       replyTo: replyTo,
       albumId: albumId,
       pinned: pinned,
+      edited: edited || rewords(this.text, text),
       tags: tags,
       duration: duration,
       waveform: waveform,
@@ -237,6 +242,7 @@ class Item {
           replyTo == o.replyTo &&
           albumId == o.albumId &&
           pinned == o.pinned &&
+          edited == o.edited &&
           duration == o.duration &&
           waveform == o.waveform &&
           hash == o.hash &&
@@ -258,6 +264,7 @@ class Item {
         'reply': ?replyTo,
         'album': ?albumId,
         if (pinned) 'pinned': true,
+        if (edited) 'edited': true,
         if (tags.isNotEmpty) 'tags': tags.toList(),
         'ms': ?duration?.inMilliseconds,
         'wave': ?waveform,
@@ -279,6 +286,7 @@ class Item {
       replyTo: j['reply'] as String?,
       albumId: j['album'] as String?,
       pinned: j['pinned'] == true,
+      edited: j['edited'] == true,
       tags: {...?(j['tags'] as List?)?.cast<String>()},
       duration: switch (j['ms']) {
         final int ms => Duration(milliseconds: ms),
@@ -288,6 +296,12 @@ class Item {
       hash: j['hash'] as String?,
       importId: j['import'] as String?);
 }
+
+final _taskMark = RegExp(r'^- \[[ x]\]', multiLine: true);
+
+/// Lời có đổi không. Đánh dấu xong một việc thì không tính là sửa tin.
+bool rewords(String before, String after) =>
+    before.replaceAll(_taskMark, '') != after.replaceAll(_taskMark, '');
 
 class ItemPage {
   const ItemPage(this.items, [this.nextToken]);

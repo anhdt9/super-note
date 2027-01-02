@@ -42,6 +42,12 @@ class Prefs extends ChangeNotifier {
       ? _data.remove('draft.$channelId')
       : _data.setString('draft.$channelId', text);
 
+  /// Chỗ đang đọc dở trong kênh; rỗng là ở cuối.
+  String place(String channelId) => _data.getString('place.$channelId') ?? '';
+  void setPlace(String channelId, String value) => value.isEmpty
+      ? _data.remove('place.$channelId')
+      : _data.setString('place.$channelId', value);
+
   /// Những gì đang chờ gửi lên Drive, dạng JSON.
   String get outbox => _data.getString('outbox') ?? '';
   set outbox(String value) => value.isEmpty
@@ -84,6 +90,7 @@ class Prefs extends ChangeNotifier {
           key == 'telegramSkipped' ||
           key == 'outbox' ||
           key == 'verified' ||
+          key.startsWith('place.') ||
           key.startsWith('draft.')) {
         await _data.remove(key);
       }

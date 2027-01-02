@@ -116,6 +116,7 @@ class DemoStore implements NoteStore {
           String? text,
           String? channelId,
           bool? pinned,
+          bool? edited,
           String? Function()? replyTo,
           Set<String>? tags}) =>
       _items[item.id] = Item(
@@ -135,6 +136,7 @@ class DemoStore implements NoteStore {
         waveform: item.waveform,
         importId: item.importId,
         pinned: pinned ?? item.pinned,
+        edited: edited ?? item.edited,
         tags: tags ?? item.tags,
       );
 
@@ -243,7 +245,8 @@ class DemoStore implements NoteStore {
   @override
   Future<Item> editText(Item item, String text) async {
     if (item.kind.isText) _content[item.id] = utf8.encode(text);
-    return _replace(item, text: text);
+    return _replace(item,
+        text: text, edited: item.edited || rewords(item.text, text));
   }
 
   @override

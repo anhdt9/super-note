@@ -18,35 +18,71 @@ import 'dialogs.dart';
 import 'formatted_text.dart';
 import 'media_viewer.dart';
 import 'tg_widgets.dart';
+import 'tg_effects.dart';
+import 'tg_metrics.dart';
+import 'tg_motion.dart';
 
 const quickTags = ['👍', '❤️', '🔥', '✅', '⭐', '❗'];
+
+/// Thanh báo nổi phía trên ô nhập hoặc thanh điều hướng, không che chúng.
+SnackBar _bulletin(BuildContext context, Widget content,
+    {SnackBarAction? action, Duration time = const Duration(seconds: 3)}) {
+  final width = MediaQuery.sizeOf(context).width;
+  final side = width > 640 ? (width - 440) / 2 : 8.0;
+  return SnackBar(
+    content: content,
+    action: action,
+    duration: time,
+    persist: false,
+    behavior: SnackBarBehavior.floating,
+    backgroundColor: const Color(0xF0273240),
+    elevation: 2,
+    margin: EdgeInsets.fromLTRB(side, 0, side, tg.composer + 16),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  );
+}
+
+Widget _words(String text) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    child: Text(text,
+        style: const TextStyle(fontSize: 14.5, color: Colors.white)));
 
 void showMessage(BuildContext context, String text) =>
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+      ..showSnackBar(_bulletin(context, _words(text)),
+          snackBarAnimationStyle: Motion.bulletin);
 
 void showUndo(
     BuildContext context, String text, Future<void> Function() undo) {
   final messenger = ScaffoldMessenger.of(context);
   messenger
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(text),
-      duration: const Duration(seconds: 6),
-      persist: false,
-      action: SnackBarAction(
-        label: 'Hoàn tác',
-        onPressed: () async {
-          try {
-            await undo();
-          } catch (e) {
-            messenger.showSnackBar(
-                SnackBar(content: Text('Không khôi phục được: $e')));
-          }
-        },
-      ),
-    ));
+    ..showSnackBar(
+        _bulletin(
+          context,
+          Row(children: [
+            const UndoCountdown(seconds: 5),
+            const SizedBox(width: 14),
+            Expanded(child: _words(text)),
+          ]),
+          time: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: 'Hoàn tác',
+            textColor: const Color(0xFF7FC4F5),
+            onPressed: () async {
+              try {
+                await undo();
+              } catch (e) {
+                if (context.mounted) {
+                  showMessage(context, 'Không khôi phục được: $e');
+                }
+              }
+            },
+          ),
+        ),
+        snackBarAnimationStyle: Motion.bulletin);
 }
 
 class ItemActions {
@@ -144,12 +180,12 @@ class ItemActions {
 
   /// [siblings]: các mục cùng danh sách, để lướt ảnh qua lại.
   Future<void> open(BuildContext context, Item item,
-      {List<Item> siblings = const []}) async {
+      {List<Item> siblings = const [], String scope = 'chat'}) async {
     if (item.kind.isText) {
       String? text;
       final ok = await guard(context, () async => text = await textOf(item));
       if (!ok || !context.mounted) return;
-      await showDialog<void>(
+      await showTgDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           content: SizedBox(
@@ -173,10 +209,12 @@ class ItemActions {
           context,
           PageRouteBuilder<void>(
               opaque: false,
-              transitionDuration: const Duration(milliseconds: 180),
+              transitionDuration: Motion.move,
+              reverseTransitionDuration: Motion.move,
               transitionsBuilder: (_, animation, _, child) =>
                   FadeTransition(opacity: animation, child: child),
               pageBuilder: (_, _, _) => MediaViewer(
+                  scope: scope,
                   store: store,
                   items: media,
                   initial: media.indexWhere((i) => i.id == item.id),
@@ -185,7 +223,9 @@ class ItemActions {
     }
     if (item.kind.isSound) {
       await guard(
-          context, () => AudioController.instance.toggle(store, item));
+          context,
+          () => AudioController.instance
+              .toggle(store, item, siblings: siblings));
       return;
     }
     await openExternal(context, item);
@@ -465,7 +505,7 @@ class ItemActions {
             }));
   }
 
-  static Future<_Conflict?> _askConflict(BuildContext context) => showDialog(
+  static Future<_Conflict?> _askConflict(BuildContext context) => showTgDialog(
         context: context,
         barrierDismissible: false,
         builder: (context) => AlertDialog(

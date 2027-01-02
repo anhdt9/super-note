@@ -1,14 +1,39 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_icons.dart';
 import 'item_actions.dart';
+import 'tg_motion.dart';
+import 'tg_widgets.dart';
 
 /// Cú pháp như Telegram: **đậm** __nghiêng__ ~~gạch~~ ||ẩn|| `mã`,
-/// ```khối mã```, "> trích dẫn", "- [ ] việc cần làm".
+/// ```khối mã```, "> trích dẫn", "- [ ] việc cần làm". Link, email, tên miền
+/// và #hashtag thì tự nhận ra.
 final _inline = RegExp(
-    r'(https?://[^\s<>"]+)|`([^`\n]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\|\|(.+?)\|\|',
-    dotAll: true);
+    r'(https?://[^\s<>"]+)|`([^`\n]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\|\|(.+?)\|\|'
+    r'|\b([\w.+-]+@[\w-]+(?:\.[\w-]+)+)'
+    r'|\b((?:[a-zA-Z0-9-]+\.)+(?:com|net|org|io|vn|me|dev|app|info|xyz|edu|gov|tv)\b(?:/[^\s<>"]*)?)'
+    r'|\B(#[\p{N}_]*\p{L}[\p{L}\p{N}_]*)',
+    dotAll: true,
+    unicode: true);
+final _tail = RegExp(r'[.,;:!?)\]*_~|]+$');
+
+/// Tin chỉ có từ 1 tới 3 biểu tượng cảm xúc thì hiện to, không có bong bóng.
+/// Trả về số biểu tượng, 0 nếu là tin thường.
+int soloEmoji(String text) {
+  if (text.isEmpty || text.length > 48) return 0;
+  final signs = text.replaceAll(RegExp(r'\s'), '').characters;
+  return signs.length <= 3 && signs.every(_emoji.hasMatch) ? signs.length : 0;
+}
+
+// Mẫu này chỉ hợp lệ khi bật unicode, mà trình kiểm tra không xét tới.
+final _emoji = RegExp(
+    // ignore: valid_regexps
+    r'^(?:[\u{1F1E6}-\u{1F1FF}]{2}|[0-9#*]\uFE0F?\u20E3|'
+    r'(?![0-9#*])(?:\p{Emoji_Presentation}|\p{Extended_Pictographic})'
+    r'[\uFE0F\p{Emoji_Modifier}\u200D\p{Extended_Pictographic}]*)$',
+    unicode: true);
 final _task = RegExp(r'^- \[( |x)\] (.*)$');
 final _fence = RegExp(r'```\n?([\s\S]*?)\n?```');
 
@@ -18,7 +43,7 @@ String plainText(String text) => text
     .replaceAllMapped(_inline, (m) {
       if (m[6] != null) return '▒' * m[6]!.length.clamp(1, 12);
       final inner = m[3] ?? m[4] ?? m[5];
-      return inner != null ? plainText(inner) : m[2] ?? m[1]!;
+      return inner != null ? plainText(inner) : m[2] ?? m[0]!;
     })
     .split('\n')
     .map((l) => l
@@ -55,8 +80,11 @@ String? applyTask(String text, int line, String target) {
 
 class FormattedText extends StatefulWidget {
   const FormattedText(this.text,
-      {super.key, this.onToggleTask, this.trailing});
+      {super.key, this.onToggleTask, this.onHashtag, this.trailing});
   final String text;
+
+  /// Bấm #hashtag thì tìm các tin khác có nó.
+  final void Function(String)? onHashtag;
 
   /// Đặt ở góc dưới phải, chữ dòng cuối tự chừa chỗ (giờ gửi).
   final Widget? trailing;
@@ -69,7 +97,7 @@ class FormattedText extends StatefulWidget {
 }
 
 class _FormattedTextState extends State<FormattedText> {
-  final _recognizers = <TapGestureRecognizer>[];
+  final _recognizers = <GestureRecognizer>[];
   final _revealed = <String>{};
 
   void _clear() {
@@ -91,6 +119,66 @@ class _FormattedTextState extends State<FormattedText> {
     return tap;
   }
 
+  Future<void> _copy(String text, String done) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) showMessage(context, done);
+  }
+
+  /// Giữ lâu (hoặc bấm chuột phải) vào link thì hỏi mở hay sao chép.
+  Future<void> _askLink(String label, String url, Offset at) async {
+    final pick = isMobile
+        ? await showModalBottomSheet<String>(
+            context: context,
+            sheetAnimationStyle: Motion.sheet,
+            builder: (context) => Material(
+              type: MaterialType.transparency,
+              child: SafeArea(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                  child: Text(label,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 14,
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant)),
+                ),
+                for (final (value, icon, text) in const [
+                  ('open', AppIcons.arrowSquareOut, 'Mở'),
+                  ('copy', AppIcons.copy, 'Sao chép'),
+                ])
+                  ListTile(
+                      leading: Icon(icon),
+                      title: Text(text),
+                      onTap: () => Navigator.pop(context, value)),
+              ]),
+            )),
+          )
+        : await showTgMenu(context, at, const [
+            TgMenuEntry('open', AppIcons.arrowSquareOut, 'Mở liên kết'),
+            TgMenuEntry('copy', AppIcons.copy, 'Sao chép liên kết'),
+          ]);
+    if (!mounted) return;
+    if (pick == 'open') await openLink(context, url);
+    if (pick == 'copy') await _copy(label, 'Đã sao chép liên kết');
+  }
+
+  TextSpan _link(String label, String url, TextStyle style, Color color) {
+    final touch = LinkGesture(
+        onTap: () => openLink(context, url),
+        onHold: (at) {
+          HapticFeedback.mediumImpact();
+          _askLink(label, url, at);
+        });
+    _recognizers.add(touch);
+    return TextSpan(
+        text: label,
+        recognizer: touch,
+        style: style.copyWith(
+            color: color, decoration: TextDecoration.underline));
+  }
+
   List<InlineSpan> _spans(String text, TextStyle style, Color link) {
     final result = <InlineSpan>[];
     var end = 0;
@@ -105,17 +193,25 @@ class _FormattedTextState extends State<FormattedText> {
       end = m.end;
       if (m[1] != null) {
         // Dấu câu cuối thường không thuộc về link.
-        final url = m[1]!.replaceFirst(RegExp(r'[.,;:!?)\]*_~|]+$'), '');
-        result.add(TextSpan(
-          text: url,
-          recognizer: _tap(() => openLink(context, url)),
-          style: style.copyWith(
-              color: link, decoration: TextDecoration.underline),
-        ));
+        final url = m[1]!.replaceFirst(_tail, '');
+        result.add(_link(url, url, style, link));
         end = m.start + url.length;
+      } else if (m[7] != null) {
+        result.add(_link(m[7]!, 'mailto:${m[7]}', style, link));
+      } else if (m[8] != null) {
+        final site = m[8]!.replaceFirst(_tail, '');
+        result.add(_link(site, 'https://$site', style, link));
+        end = m.start + site.length;
+      } else if (m[9] != null) {
+        final find = widget.onHashtag;
+        result.add(TextSpan(
+            text: m[9],
+            recognizer: find == null ? null : _tap(() => find(m[9]!)),
+            style: style.copyWith(color: link)));
       } else if (m[2] != null) {
         result.add(TextSpan(
             text: m[2],
+            recognizer: _tap(() => _copy(m[2]!, 'Đã sao chép')),
             style: style.copyWith(
                 fontFamily: 'monospace',
                 fontFamilyFallback: const ['Consolas', 'Menlo'],
@@ -242,7 +338,9 @@ class _FormattedTextState extends State<FormattedText> {
           ? before.substring(0, before.length - 1)
           : before);
       blocks.removeWhere((w) => w is Text && w.textSpan?.toPlainText() == '');
-      blocks.add(Container(
+      blocks.add(GestureDetector(
+          onTap: () => _copy(m[1]!, 'Đã sao chép'),
+          child: Container(
         width: double.infinity,
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.all(8),
@@ -253,7 +351,7 @@ class _FormattedTextState extends State<FormattedText> {
             style: base.copyWith(
                 fontFamily: 'monospace',
                 fontFamilyFallback: const ['Consolas', 'Menlo'])),
-      ));
+      )));
       end = m.end;
       if (end < widget.text.length && widget.text[end] == '\n') end++;
       lineNumber = '\n'.allMatches(widget.text.substring(0, end)).length;

@@ -36,6 +36,7 @@ class DriveStore implements SyncSource {
   static const _album = 'album';
   static const _duration = 'duration';
   static const _wave = 'wave';
+  static const _edited = 'edited';
   static const _import = 'importId';
   static const _topics = 'topics';
 
@@ -277,6 +278,7 @@ class DriveStore implements SyncSource {
       albumId: f.properties?[_album],
       importId: f.properties?[_import],
       pinned: f.properties?[_pinned] == '1',
+      edited: f.properties?[_edited] == '1',
       tags: _withPrefix(f.properties, _tagPrefix),
       waveform: f.properties?[_wave],
       duration: switch (int.tryParse(f.properties?[_duration] ?? '')) {
@@ -376,7 +378,11 @@ class DriveStore implements SyncSource {
   @override
   Future<Item> editText(Item item, String text) async =>
       toItem(await _api.files.update(
-        item.kind.isText ? _noteMetadata(text) : drive.File(description: text),
+        (item.kind.isText ? _noteMetadata(text) : drive.File(description: text))
+          ..properties = {
+            if (item.kind.isText) ...?_noteMetadata(text).properties,
+            if (rewords(item.text, text)) _edited: '1',
+          },
         item.id,
         uploadMedia: item.kind.isText ? _noteMedia(text) : null,
         $fields: _fields,
@@ -441,6 +447,7 @@ class DriveStore implements SyncSource {
     final fresh = toItem(copy);
     final leftovers = <String, String?>{
       if (fresh.pinned) _pinned: null,
+      if (fresh.edited) _edited: null,
       if (fresh.replyTo != null) _reply: null,
       if (fresh.importId != null) _import: null,
       if (albumId == null && fresh.albumId != null) _album: null,

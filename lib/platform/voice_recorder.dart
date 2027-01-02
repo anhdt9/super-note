@@ -19,6 +19,9 @@ class VoiceRecorder {
   final _levels = <double>[];
   StreamSubscription<Amplitude>? _meter;
 
+  /// Độ lớn hiện tại từ 0 tới 1, cho vòng sóng quanh nút ghi.
+  final level = ValueNotifier(.0);
+
   Duration get elapsed => _watch.elapsed;
 
   /// false nếu người dùng không cho dùng micro.
@@ -42,7 +45,10 @@ class VoiceRecorder {
     _levels.clear();
     _meter = _recorder
         .onAmplitudeChanged(const Duration(milliseconds: 100))
-        .listen((a) => _levels.add(a.current),
+        .listen((a) {
+      _levels.add(a.current);
+      level.value = (1 + a.current / 45).clamp(0, 1).toDouble();
+    },
             onError: (Object e) => debugPrint('Không đo được độ lớn: $e'));
     return true;
   }
@@ -74,7 +80,9 @@ class VoiceRecorder {
     await _recorder.cancel();
   }
 
-  void dispose() => _recorder.dispose().catchError((Object e) {
-        debugPrint('Đóng micro lỗi: $e');
-      });
+  void dispose() {
+    _recorder.dispose().catchError((Object e) {
+      debugPrint('Đóng micro lỗi: $e');
+    });
+  }
 }

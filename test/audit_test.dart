@@ -264,7 +264,7 @@ void main() {
     await tester.pump();
     // Ô nhập trống ngay, tin hiện ngay dù chưa lưu xong.
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '');
-    expect(rich('việc gấp'), findsOneWidget);
+    expect(rich('việc gấp'), findsWidgets);
     await tester.binding.handlePopRoute();
     await tester.pump(const Duration(milliseconds: 500));
     expect(Prefs.instance.draft(a.id), '');

@@ -24,6 +24,7 @@ import 'ui/home_page.dart';
 import 'ui/lock_gate.dart';
 import 'ui/sign_in_page.dart';
 import 'ui/telegram_theme.dart';
+import 'ui/tg_effects.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,7 +39,8 @@ class SuperNoteApp extends StatelessWidget {
   final Widget? home;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => ThemeReveal(
+          child: ListenableBuilder(
         listenable: Prefs.instance,
         builder: (context, _) => MaterialApp(
           title: 'Super Note',
@@ -49,6 +51,8 @@ class SuperNoteApp extends StatelessWidget {
           theme: telegramTheme(Brightness.light),
           darkTheme: telegramTheme(Brightness.dark),
           themeMode: Prefs.instance.themeMode,
+          // Vòng tròn của ThemeReveal đã lo phần chuyển màu.
+          themeAnimationDuration: Duration.zero,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
                 textScaler: TextScaler.linear(
@@ -58,7 +62,7 @@ class SuperNoteApp extends StatelessWidget {
           ),
           home: home ?? const Gate(),
         ),
-      );
+      ));
 }
 
 /// Chọn màn hình theo trạng thái phiên.

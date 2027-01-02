@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:collection/collection.dart';
+import 'package:flutter/rendering.dart' show FlexParentData;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -26,6 +28,8 @@ import 'settings_page.dart';
 import 'telegram_theme.dart';
 import 'tg_metrics.dart';
 import 'tg_widgets.dart';
+import 'tg_effects.dart';
+import 'tg_motion.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -228,6 +232,8 @@ class _HomePageState extends State<HomePage> {
     _debounce?.cancel();
     _syncTimer?.cancel();
     _sideChanged.dispose();
+    _folderAt.dispose();
+    _heroes.dispose();
     _results?.dispose();
     _search.dispose();
     _searchFocus.dispose();
@@ -535,6 +541,9 @@ class _HomePageState extends State<HomePage> {
       _channels?.where((c) => c.id == id).firstOrNull;
   Channel? get _group => _byId(_groupId);
 
+  /// Để ảnh phóng ra từ tin và thu về đúng chỗ.
+  final _heroes = HeroController();
+
   Widget? _chat;
   Object? _chatKey;
 
@@ -580,9 +589,18 @@ class _HomePageState extends State<HomePage> {
     final list = !isMobile
         ? home
         : Stack(children: [
-            home,
-            if (_picked.isEmpty)
-              Align(alignment: Alignment.bottomCenter, child: _navigation()),
+            AnimatedSwitcher(
+                duration: Motion.fade,
+                switchInCurve: Motion.ease,
+                switchOutCurve: Motion.ease,
+                child: KeyedSubtree(key: ValueKey(_tab), child: home)),
+            Align(
+                alignment: Alignment.bottomCenter,
+                child: Appear(
+                    scale: 1,
+                    dy: 90,
+                    duration: Motion.move,
+                    child: _picked.isEmpty ? _navigation() : null)),
           ]);
     final body = wide
         ? Row(children: [
@@ -613,6 +631,7 @@ class _HomePageState extends State<HomePage> {
             },
             child: Navigator(
               key: _pages,
+              observers: [_heroes],
               pages: [
                 MaterialPage<void>(key: const ValueKey('list'), child: list),
                 if (chat != null)
@@ -666,7 +685,7 @@ class _HomePageState extends State<HomePage> {
       onSignOut: _signOut);
 
   Future<void> _openSettings() async {
-    await showDialog<void>(
+    await showTgDialog<void>(
       context: context,
       builder: (_) => Dialog(
         clipBehavior: Clip.antiAlias,
@@ -697,7 +716,21 @@ class _HomePageState extends State<HomePage> {
           radius: 32,
           child: Padding(
             padding: const EdgeInsets.all(4),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
+            child: Stack(children: [
+              // Nền của thẻ đang mở trượt sang thẻ vừa bấm.
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 320),
+                curve: Motion.quint,
+                left: 92.0 * _tab,
+                top: 0,
+                bottom: 0,
+                width: 92,
+                child: DecoratedBox(
+                    decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(28),
+                        color: scheme.primary.withValues(alpha: .15))),
+              ),
+              Row(mainAxisSize: MainAxisSize.min, children: [
               for (final (i, (icon, active, label)) in const [
                 (AppIcons.chatsCircle, AppIcons.chatsCircleFill, 'Kênh'),
                 (AppIcons.images, AppIcons.imagesFill, 'Kho'),
@@ -710,20 +743,18 @@ class _HomePageState extends State<HomePage> {
                     if (_tab == 0 && i == 0) _groupId = null;
                     setState(() => _tab = i);
                   },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
+                  child: SizedBox(
                     width: 92,
                     height: 48,
-                    decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(28),
-                        color: i == _tab
-                            ? scheme.primary.withValues(alpha: .15)
-                            : null),
                     child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                      Icon(i == _tab ? active : icon,
-                          color: i == _tab ? scheme.primary : null),
+                      AnimatedSwitcher(
+                        duration: Motion.fade,
+                        child: Icon(i == _tab ? active : icon,
+                            key: ValueKey(i == _tab),
+                            color: i == _tab ? scheme.primary : null),
+                      ),
                       Text(label,
                           textScaler: TextScaler.noScaling,
                           style: TextStyle(
@@ -733,6 +764,7 @@ class _HomePageState extends State<HomePage> {
                     ]),
                   ),
                 ),
+              ]),
             ]),
           ),
         ),
@@ -798,8 +830,8 @@ class _HomePageState extends State<HomePage> {
           title: const Text('Chế độ tối',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           value: dark,
-          onChanged: (on) => Prefs.instance.themeMode =
-              on ? ThemeMode.dark : ThemeMode.light,
+          onChanged: (on) => ThemeReveal.run(() => Prefs.instance.themeMode =
+              on ? ThemeMode.dark : ThemeMode.light),
         ),
         const Spacer(),
         Padding(
@@ -986,7 +1018,29 @@ class _HomePageState extends State<HomePage> {
 
   Widget _sidebar() {
     final scheme = Theme.of(context).colorScheme;
-    final content = _results != null ? _resultList(_results!) : _channelList();
+    final results = _results;
+    final place = (_groupId, _showArchived, results != null);
+    // Vào nhóm thì danh sách mới trượt từ phải sang, trở ra thì ngược lại.
+    final content = AnimatedSwitcher(
+      duration: Motion.move,
+      switchInCurve: Motion.quint,
+      switchOutCurve: Motion.quint.flipped,
+      transitionBuilder: (child, animation) {
+        final deep = child.key != const ValueKey((null, false, false));
+        return FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+              position: Tween(
+                      begin: Offset(results != null ? 0 : deep ? .25 : -.1, 0),
+                      end: Offset.zero)
+                  .animate(animation),
+              child: child),
+        );
+      },
+      child: KeyedSubtree(
+          key: ValueKey(place),
+          child: results != null ? _resultList(results) : _channelList()),
+    );
     final strip = _channels == null
         ? null
         : _group != null
@@ -1016,10 +1070,21 @@ class _HomePageState extends State<HomePage> {
           bottom: false,
           child: isMobile
               ? Column(children: [
-                  _header(),
+                  SwapBar(
+                      child: KeyedSubtree(
+                          key: ValueKey(
+                              (_picked.isNotEmpty, _groupId, _showArchived)),
+                          child: _header())),
+                  NowPlayingBar(
+                      onOpen: (item) => _open(item.channelId, item)),
                   Expanded(
                       child: Row(children: [
-                    ?strip,
+                    AnimatedSize(
+                        duration: Motion.move,
+                        curve: Motion.quint,
+                        alignment: Alignment.centerLeft,
+                        child: strip ??
+                            const SizedBox(width: 0, height: double.infinity)),
                     Expanded(child: content),
                   ])),
                 ])
@@ -1127,34 +1192,9 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _folderTabs() {
-    final scheme = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-      child: Row(children: [
-        for (final folder in _folderOrder)
-          InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: () => setState(() => _folder = folder),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(18),
-                  color: folder == _folder
-                      ? scheme.primary.withValues(alpha: .15)
-                      : null),
-              child: Text(folder ?? 'Tất cả',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: folder == _folder
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant)),
-            ),
-          ),
-      ]),
-    );
-  }
+  /// Trang thư mục đang hiện, có phần lẻ khi đang vuốt giữa hai trang.
+  late final _folderAt =
+      ValueNotifier(max(0, _folderOrder.indexOf(_folder)).toDouble());
 
   Widget _channelList() {
     final all = _channels;
@@ -1181,10 +1221,15 @@ class _HomePageState extends State<HomePage> {
     if (!tabs) return _channelsIn(all, _folder);
     final order = _folderOrder;
     return Column(children: [
-      _folderTabs(),
+      _FolderTabs(
+          key: ValueKey('thẻ ${order.join('/')}'),
+          folders: order,
+          at: _folderAt,
+          onTap: (folder) => setState(() => _folder = folder)),
       Expanded(
         child: _FolderPages(
             key: ValueKey(order.join('/')),
+            at: _folderAt,
             folders: order,
             current: _folder,
             onChanged: (folder) => setState(() => _folder = folder),
@@ -1226,7 +1271,10 @@ class _HomePageState extends State<HomePage> {
               if (i >= 0 && i < visible.length) {
                 return KeyedSubtree(
                     key: ValueKey(visible[i].id),
-                    child: _swipeable(visible[i], _channelTile(visible[i])));
+                    child: MovingRow(
+                        index: index,
+                        child:
+                            _swipeable(visible[i], _channelTile(visible[i]))));
               }
               // Mục gửi thẳng vào kênh, không thuộc chủ đề nào.
               if (i >= 0) return _channelTile(group!, general: true);
@@ -1441,8 +1489,15 @@ class _HomePageState extends State<HomePage> {
           ? null
           : Stack(clipBehavior: Clip.none, children: [
               ChannelAvatar(c, size: tg.avatar, square: isGroup),
-              if (_picked.contains(c.id))
-                const Positioned(right: -3, bottom: -3, child: _Picked()),
+              Positioned(
+                  right: -3,
+                  bottom: -3,
+                  child: Appear(
+                      scale: 0,
+                      duration: Motion.fade,
+                      curve: const Overshoot(1),
+                      child:
+                          _picked.contains(c.id) ? const _Picked() : null)),
             ]),
       icon: _picked.contains(c.id) && compact
           ? const _Picked()
@@ -1553,14 +1608,121 @@ class _RowDivider extends Border {
           rect.bottomRight - const Offset(0, .3), bottom.toPaint());
 }
 
+/// Hàng thẻ thư mục; nền của thẻ đang chọn chạy theo ngón tay.
+class _FolderTabs extends StatefulWidget {
+  const _FolderTabs(
+      {super.key,
+      required this.folders,
+      required this.at,
+      required this.onTap});
+  final List<String?> folders;
+  final ValueNotifier<double> at;
+  final void Function(String?) onTap;
+
+  @override
+  State<_FolderTabs> createState() => _FolderTabsState();
+}
+
+class _FolderTabsState extends State<_FolderTabs> {
+  late final _keys = [for (final _ in widget.folders) GlobalKey()];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.at.addListener(_follow);
+  }
+
+  @override
+  void dispose() {
+    widget.at.removeListener(_follow);
+    super.dispose();
+  }
+
+  /// Giữ thẻ đang mở trong tầm nhìn khi có nhiều thư mục.
+  void _follow() {
+    final at = widget.at.value;
+    if (at != at.roundToDouble() || at >= _keys.length) return;
+    final tab = _keys[at.round()].currentContext;
+    if (tab != null) {
+      Scrollable.ensureVisible(tab,
+          alignment: .5, duration: Motion.fade, curve: Motion.ease);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      child: CustomPaint(
+        painter: _TabMark(
+            widget.at, _keys, scheme.primary.withValues(alpha: .15)),
+        child: ValueListenableBuilder(
+          valueListenable: widget.at,
+          builder: (_, at, _) => Row(children: [
+            for (final (i, folder) in widget.folders.indexed)
+              InkWell(
+                key: _keys[i],
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => widget.onTap(folder),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Text(folder ?? 'Tất cả',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: Color.lerp(
+                              scheme.primary,
+                              scheme.onSurfaceVariant,
+                              (at - i).abs().clamp(0, 1).toDouble()))),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabMark extends CustomPainter {
+  _TabMark(this.at, this.tabs, this.color) : super(repaint: at);
+  final ValueNotifier<double> at;
+  final List<GlobalKey> tabs;
+  final Color color;
+
+  Rect? _rect(int i) {
+    final box = tabs[i].currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    final place = box.parentData;
+    return place is! FlexParentData ? null : place.offset & box.size;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final i = at.value.floor().clamp(0, tabs.length - 1);
+    final next = min(i + 1, tabs.length - 1);
+    final rect = Rect.lerp(_rect(i), _rect(next), at.value - i);
+    if (rect == null) return;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(18)),
+        Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_TabMark old) => old.color != color || old.tabs != tabs;
+}
+
 /// Các thư mục đặt cạnh nhau, vuốt ngang để chuyển.
 class _FolderPages extends StatefulWidget {
   const _FolderPages(
       {super.key,
+      required this.at,
       required this.folders,
       required this.current,
       required this.onChanged,
       required this.builder});
+  final ValueNotifier<double> at;
   final List<String?> folders;
   final String? current;
   final void Function(String?) onChanged;
@@ -1571,11 +1733,22 @@ class _FolderPages extends StatefulWidget {
 }
 
 class _FolderPagesState extends State<_FolderPages> {
-  late final _pages = PageController(initialPage: _at);
+  late final PageController _pages = PageController(initialPage: _at)
+    ..addListener(() => widget.at.value = _pages.page ?? widget.at.value);
 
   /// Đang tự trượt tới thư mục vừa bấm: bỏ qua các trang lướt ngang.
   bool _moving = false;
   int get _at => widget.folders.indexOf(widget.current).clamp(0, 1 << 20);
+
+  @override
+  void initState() {
+    super.initState();
+    // Danh sách thư mục vừa đổi: thẻ sáng phải khớp với trang đang mở.
+    final at = _at.toDouble();
+    scheduleMicrotask(() {
+      if (mounted) widget.at.value = at;
+    });
+  }
 
   @override
   void didUpdateWidget(_FolderPages old) {
@@ -1584,7 +1757,7 @@ class _FolderPagesState extends State<_FolderPages> {
     _moving = true;
     _pages
         .animateToPage(_at,
-            duration: const Duration(milliseconds: 220), curve: Curves.easeOut)
+            duration: const Duration(milliseconds: 320), curve: Motion.quint)
         .whenComplete(() => _moving = false);
   }
 

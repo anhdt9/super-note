@@ -13,6 +13,8 @@ import 'telegram_import_page.dart';
 import 'telegram_sync_page.dart';
 import 'telegram_theme.dart';
 import 'tg_widgets.dart';
+import 'tg_effects.dart';
+import 'tg_motion.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage(
@@ -43,7 +45,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _setPin() async {
-    final pin = await showDialog<String>(
+    final pin = await showTgDialog<String>(
         context: context, builder: (_) => const _PinDialog());
     if (pin != null) _prefs.setPin(pin);
   }
@@ -211,7 +213,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       ButtonSegment(value: ThemeMode.dark, label: Text('Tối')),
                     ],
                     selected: {_prefs.themeMode},
-                    onSelectionChanged: (v) => _prefs.themeMode = v.first,
+                    onSelectionChanged: (v) =>
+                        ThemeReveal.run(() => _prefs.themeMode = v.first),
                   ),
                 ),
                 Padding(

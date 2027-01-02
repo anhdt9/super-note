@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -13,7 +14,9 @@ import '../prefs.dart';
 import 'app_icons.dart';
 import 'attach_sheet.dart';
 import 'item_bubble.dart';
+import 'tg_effects.dart';
 import 'tg_metrics.dart';
+import 'tg_motion.dart';
 import 'tg_widgets.dart';
 
 const _emoji =
@@ -27,6 +30,7 @@ class Composer extends StatefulWidget {
   const Composer({
     super.key,
     required this.channelId,
+    this.fieldKey,
     required this.replyTo,
     required this.onCancelReply,
     required this.onSend,
@@ -36,6 +40,9 @@ class Composer extends StatefulWidget {
   });
 
   final String channelId;
+
+  /// Để biết chữ vừa gửi bay lên từ chỗ nào.
+  final Key? fieldKey;
   final Item? replyTo;
   final VoidCallback onCancelReply;
 
@@ -50,11 +57,18 @@ class Composer extends StatefulWidget {
   State<Composer> createState() => _ComposerState();
 }
 
-class _ComposerState extends State<Composer> {
+class _ComposerState extends State<Composer>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final _input =
       TextEditingController(text: Prefs.instance.draft(widget.channelId));
   late final FocusNode _focus = FocusNode(onKeyEvent: _onKey);
   bool _showEmoji = false;
+
+  /// Bảng biểu tượng cao bằng bàn phím lần gần nhất, để đổi qua lại mà ô nhập
+  /// đứng yên.
+  static double _tall = 300;
+  late final _panel = AnimationController(vsync: this, duration: Motion.move);
+  Timer? _panelTimer;
   Timer? _draftTimer;
   late final AppLifecycleListener _lifecycle;
   VoiceRecorder? _recorder;
@@ -70,9 +84,116 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onInactive: _saveDraft);
+    WidgetsBinding.instance.addObserver(this);
     // Không ghi xuống máy sau từng phím; rời kênh hoặc ẩn app thì ghi ngay.
     _input.addListener(() => _draftTimer ??=
         Timer(const Duration(milliseconds: 400), _saveDraft));
+  }
+
+  double get _keyboard {
+    final view = View.of(context);
+    return view.viewInsets.bottom / view.devicePixelRatio;
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!isMobile || !mounted) return;
+    final now = _keyboard;
+    if (now > _tall || now > 150 && !_showEmoji && _panel.isDismissed) {
+      _tall = now;
+    }
+    // Bàn phím đã lên đủ cao: bỏ bảng biểu tượng nằm sau nó.
+    if (!_showEmoji && !_panel.isDismissed && now >= _tall - 1) _dropPanel();
+    if (!_panel.isDismissed) setState(() {});
+  }
+
+  void _dropPanel() {
+    _panelTimer?.cancel();
+    _panel.value = 0;
+  }
+
+  void _openEmoji() {
+    _panelTimer?.cancel();
+    setState(() => _showEmoji = true);
+    // Đang có bàn phím: bảng nằm sẵn phía sau, bàn phím hạ xuống là lộ ra.
+    _keyboard > 0 ? _panel.value = 1 : _panel.forward();
+    _focus.unfocus();
+  }
+
+  void _closeEmoji({required bool typing}) {
+    if (!_showEmoji) return;
+    setState(() => _showEmoji = false);
+    if (!typing) {
+      _panel.reverse();
+      return;
+    }
+    _focus.requestFocus();
+    _panelTimer?.cancel();
+    // Không có bàn phím ảo (đang cắm bàn phím thật) thì tự thu bảng lại.
+    _panelTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted && !_panel.isDismissed) {
+        _keyboard > 0 ? _dropPanel() : _panel.reverse();
+      }
+    });
+  }
+
+  /// Phần bảng biểu tượng nhô lên trên bàn phím và lề an toàn.
+  Widget _emojiPanel(ColorScheme scheme) => AnimatedBuilder(
+        animation: _panel,
+        builder: (context, _) {
+          if (_panel.isDismissed) return const SizedBox.shrink();
+          final view = View.of(context);
+          final taken =
+              max(_keyboard, view.viewPadding.bottom / view.devicePixelRatio);
+          final open = Motion.list.transform(_panel.value);
+          return ClipRect(
+            child: SizedBox(
+              height: max(0, _tall * open - taken),
+              width: double.infinity,
+              child: OverflowBox(
+                alignment: Alignment.topCenter,
+                minHeight: 0,
+                maxHeight: _tall,
+                child: Material(
+                  color: scheme.surface,
+                  child: SizedBox(
+                    height: _tall,
+                    child: Stack(children: [
+                      _emojiGrid(),
+                      Positioned(
+                        right: 10,
+                        bottom: taken + 10,
+                        child: Pill(
+                          radius: 22,
+                          height: 44,
+                          onTap: _backspace,
+                          child: const SizedBox(
+                              width: 52,
+                              child: Icon(AppIcons.backspace, size: 24)),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+  void _backspace() {
+    final value = _input.value;
+    final range = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    if (!range.isCollapsed) return _insert('');
+    final before = value.text.substring(0, range.start).characters;
+    if (before.isEmpty) return;
+    HapticFeedback.selectionClick();
+    final kept = before.skipLast(1).string;
+    _input.value = TextEditingValue(
+        text: '$kept${value.text.substring(range.start)}',
+        selection: TextSelection.collapsed(offset: kept.length));
   }
 
   void _saveDraft() {
@@ -97,6 +218,9 @@ class _ComposerState extends State<Composer> {
     _lifecycle.dispose();
     _ticker?.cancel();
     _hint?.cancel();
+    _panelTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _panel.dispose();
     final recorder = _recorder;
     if (recorder != null) recorder.cancel().whenComplete(recorder.dispose);
     _input.dispose();
@@ -323,6 +447,7 @@ class _ComposerState extends State<Composer> {
     final pick = await showModalBottomSheet<
         Future<List<UploadSource>> Function()>(
       context: context,
+      sheetAnimationStyle: Motion.sheet,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: Padding(
@@ -384,12 +509,21 @@ class _ComposerState extends State<Composer> {
         ? null
         : Row(children: [
             const SizedBox(width: 16),
-            Icon(AppIcons.recordFill, color: scheme.error, size: 16),
+            // Chấm đỏ nhấp nháy mỗi nửa giây.
+            _slideIn(
+              -24,
+              AnimatedOpacity(
+                opacity: recorder.elapsed.inMilliseconds ~/ 500 % 2 == 0 ? 1 : .15,
+                duration: const Duration(milliseconds: 450),
+                child: Icon(AppIcons.recordFill, color: scheme.error, size: 16),
+              ),
+            ),
             const SizedBox(width: 8),
-            Expanded(child: Text(formatDuration(recorder.elapsed))),
+            Expanded(
+                child: _slideIn(-24, Text(formatDuration(recorder.elapsed)))),
             if (_holding)
               // Chữ đi theo ngón tay và mờ dần khi sắp hủy.
-              Transform.translate(
+              _slideIn(60, Transform.translate(
                 offset: Offset(_slide / 2, 0),
                 child: Opacity(
                   opacity: (1 + _slide / _cancelAt).clamp(0, 1).toDouble(),
@@ -403,7 +537,7 @@ class _ComposerState extends State<Composer> {
                     ]),
                   ),
                 ),
-              )
+              ))
             else
               TextButton(
                   onPressed: () => _stopRecording(send: false),
@@ -413,7 +547,7 @@ class _ComposerState extends State<Composer> {
       return Material(
         color: scheme.surface,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ?reply,
+          Reveal(duration: Motion.quick, curve: Curves.easeOutCirc, child: reply),
           if (recording != null)
             SizedBox(
                 height: tg.composer,
@@ -454,7 +588,7 @@ class _ComposerState extends State<Composer> {
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    ?reply,
+                    Reveal(child: reply),
                     if (recording != null)
                       SizedBox(height: tg.composer, child: recording)
                     else
@@ -465,12 +599,10 @@ class _ComposerState extends State<Composer> {
                                   _showEmoji
                                       ? AppIcons.keyboard
                                       : AppIcons.smiley,
-                                  'Biểu tượng cảm xúc', () {
-                                setState(() => _showEmoji = !_showEmoji);
-                                _showEmoji
-                                    ? _focus.unfocus()
-                                    : _focus.requestFocus();
-                              }),
+                                  'Biểu tượng cảm xúc',
+                                  () => _showEmoji
+                                      ? _closeEmoji(typing: true)
+                                      : _openEmoji()),
                               Expanded(child: _field()),
                               _icon(AppIcons.paperclip, 'Đính kèm',
                                   _attachSheet),
@@ -482,12 +614,25 @@ class _ComposerState extends State<Composer> {
           _action(scheme),
         ]),
       ),
-      if (_showEmoji)
-        Material(
-            color: scheme.surface,
-            child: SizedBox(height: 260, child: _emojiGrid())),
+      // Nút quay lại đóng bảng biểu tượng trước, rồi mới rời kênh.
+      PopScope(
+          canPop: !_showEmoji,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _closeEmoji(typing: false);
+          },
+          child: _emojiPanel(scheme)),
     ]);
   }
+
+  /// Trượt vào từ bên cạnh khi bắt đầu ghi.
+  Widget _slideIn(double from, Widget child) => TweenAnimationBuilder(
+      tween: Tween(begin: from, end: .0),
+      duration: Motion.fade,
+      curve: const Decelerate(),
+      builder: (_, dx, child) => Opacity(
+          opacity: 1 - (dx / from).clamp(0, 1).toDouble(),
+          child: Transform.translate(offset: Offset(dx, 0), child: child)),
+      child: child);
 
   Widget _icon(IconData icon, String tooltip, VoidCallback onPressed) =>
       SizedBox(
@@ -497,7 +642,7 @@ class _ComposerState extends State<Composer> {
             padding: EdgeInsets.zero,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
             onPressed: onPressed,
-            icon: Icon(icon)),
+            icon: SwapIcon(child: Icon(icon, key: ValueKey(icon)))),
       );
 
   /// Nút cuối: gửi khi có chữ, ghi âm khi trống.
@@ -512,10 +657,7 @@ class _ComposerState extends State<Composer> {
               : typed
                   ? 'Gửi'
                   : 'Ghi âm';
-          final icon = AnimatedSwitcher(
-              duration: const Duration(milliseconds: 150),
-              transitionBuilder: (child, animation) =>
-                  ScaleTransition(scale: animation, child: child),
+          final icon = SwapIcon(
               child: Icon(
                   send ? AppIcons.paperPlaneRightFill : AppIcons.microphone,
                   key: ValueKey(send)));
@@ -540,7 +682,10 @@ class _ComposerState extends State<Composer> {
             dimension: tg.composer,
             child: AnimatedScale(
               scale: recording && _holding ? 1.5 : 1,
-              duration: const Duration(milliseconds: 150),
+              duration: const Duration(milliseconds: 300),
+              curve: recording && _holding
+                  ? const Overshoot(1)
+                  : Motion.quint,
               child: IconButton.filled(
                   tooltip: tooltip,
                   padding: EdgeInsets.zero,
@@ -553,11 +698,17 @@ class _ComposerState extends State<Composer> {
           );
           final colors = Theme.of(context).colorScheme;
           return Stack(clipBehavior: Clip.none, children: [
-            if (_hint != null)
+            if (recording && _holding)
+              Positioned.fill(
+                  child: VoiceBlobs(
+                      level: _recorder!.level, color: scheme.primary)),
               Positioned(
                 bottom: tg.composer + 10,
                 right: 0,
-                child: IgnorePointer(
+                child: Appear(
+                  alignment: Alignment.bottomRight,
+                  duration: Motion.fade,
+                  child: _hint == null ? null : IgnorePointer(
                   child: Semantics(
                     liveRegion: true,
                     child: DecoratedBox(
@@ -573,14 +724,16 @@ class _ComposerState extends State<Composer> {
                       ),
                     ),
                   ),
-                ),
+                )),
               ),
-            if (recording && _holding)
               Positioned(
                 bottom: 74,
                 left: 2,
                 right: 2,
-                child: Pill(
+                child: Appear(
+                  dy: 60,
+                  scale: .6,
+                  child: !(recording && _holding) ? null : Pill(
                   radius: 20,
                   height: 56,
                   child: Column(
@@ -591,7 +744,7 @@ class _ComposerState extends State<Composer> {
                             quarterTurns: 2,
                             child: Icon(AppIcons.caretDown, size: 14)),
                       ]),
-                ),
+                )),
               ),
             // Trình đọc màn hình không giữ và kéo được: bấm là ghi và khóa luôn.
             Semantics(
@@ -624,12 +777,13 @@ class _ComposerState extends State<Composer> {
       );
 
   Widget _field() => TextField(
+        key: widget.fieldKey,
         controller: _input,
         focusNode: _focus,
         minLines: 1,
         maxLines: 8,
         onTap: () {
-          if (_showEmoji) setState(() => _showEmoji = false);
+          _closeEmoji(typing: true);
         },
         style: TextStyle(fontSize: tg.composerText),
         decoration: InputDecoration(
