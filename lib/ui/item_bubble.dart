@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' show PointMode;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,10 +72,14 @@ class _BubbleFrame extends StatelessWidget {
       {required this.child,
       this.shape = _single,
       this.incoming = false,
+      this.clips = false,
       this.solid = 1});
   final Widget child;
   final BubbleShape shape;
   final bool incoming;
+
+  /// Nội dung chạm tới mép (ảnh, video) thì phải cắt theo góc.
+  final bool clips;
 
   /// Nền đậm dần khi chữ vừa rời ô nhập.
   final double solid;
@@ -91,30 +96,36 @@ class _BubbleFrame extends StatelessWidget {
                     .copyWith(primary: const Color(0xFFC4DDFF))),
             child: child)
         : child;
+    final outline = BubbleClipper(
+        incoming: shape.left,
+        joinTop: shape.joinTop,
+        joinBottom: shape.joinBottom);
+    final content = Material(
+      type: MaterialType.transparency,
+      child: Padding(
+        padding: EdgeInsets.only(
+            left: shape.left ? BubbleClipper.tail : 0,
+            right: shape.left ? 0 : BubbleClipper.tail),
+        child: inner,
+      ),
+    );
     return Align(
       alignment: shape.left ? Alignment.centerLeft : Alignment.centerRight,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
             8, shape.joinTop ? 1 : 3, 8, shape.joinBottom ? 1 : 3),
-        child: PhysicalShape(
-          clipper: BubbleClipper(
-              incoming: shape.left,
-              joinTop: shape.joinTop,
-              joinBottom: shape.joinBottom),
-          clipBehavior: Clip.antiAlias,
-          elevation: .6 * solid,
-          shadowColor: Colors.black38,
-          color: (incoming ? colors.bubbleIn : colors.bubble)
-              .withValues(alpha: solid),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Padding(
-              padding: EdgeInsets.only(
-                  left: shape.left ? BubbleClipper.tail : 0,
-                  right: shape.left ? 0 : BubbleClipper.tail),
-              child: inner,
-            ),
-          ),
+        child: CustomPaint(
+          painter: BubblePainter(
+              shape: outline,
+              // Nền tối không thấy bóng đổ.
+              shadow: theme.brightness == Brightness.dark
+                  ? Colors.transparent
+                  : Colors.black.withValues(alpha: .16),
+              color: (incoming ? colors.bubbleIn : colors.bubble)
+                  .withValues(alpha: solid)),
+          child: clips
+              ? ClipRRect(clipper: BubbleBody(outline), child: content)
+              : content,
         ),
       ),
     );
@@ -581,6 +592,7 @@ class ItemBubble extends StatelessWidget {
       shape: shape,
       incoming: sender != null,
       solid: solo > 0 ? 0 : solid,
+      clips: visual,
       child: album
           ? _interactive(context, captioned, framed, childHandles: true)
           : _interactive(context, head, framed,
@@ -596,7 +608,8 @@ class ItemBubble extends StatelessWidget {
           ? Duration.zero
           : Duration(milliseconds: selecting ? 200 : 300),
       color: tint.withValues(alpha: marked ? .22 : 0),
-      child: InkWell(
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
         onTap: selecting && !album ? () => on.toggleSelect(head) : null,
         child: Row(children: [
           // Vòng chọn đẩy vào từ mép trái.
@@ -1005,15 +1018,25 @@ class _WavePainter extends CustomPainter {
     final levels = decodeWaveform(wave);
     const thick = 2.0, pitch = 3.5;
     final count = max(1, (size.width + pitch - thick) ~/ pitch);
+    // Gom các cột thành hai lệnh vẽ, thay vì mỗi cột một lệnh.
+    final passed = <Offset>[], coming = <Offset>[];
     for (var i = 0; i < count; i++) {
       final level =
           levels.isEmpty ? .0 : levels[i * levels.length ~/ count];
-      final tall = thick + (size.height - thick) * level;
-      final x = i * pitch;
-      canvas.drawRRect(
-          RRect.fromLTRBR(x, size.height - tall, x + thick, size.height,
-              const Radius.circular(1)),
-          x + thick / 2 <= played && progress > 0 ? done : left);
+      final tall = (size.height - thick) * level;
+      final x = i * pitch + thick / 2, bottom = size.height - thick / 2;
+      (x <= played && progress > 0 ? passed : coming)
+        ..add(Offset(x, bottom - max(.01, tall)))
+        ..add(Offset(x, bottom));
+    }
+    for (final (bars, paint) in [(passed, done), (coming, left)]) {
+      if (bars.isEmpty) continue;
+      canvas.drawPoints(
+          PointMode.lines,
+          bars,
+          paint
+            ..strokeWidth = thick
+            ..strokeCap = StrokeCap.round);
     }
   }
 

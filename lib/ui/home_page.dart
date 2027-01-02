@@ -179,6 +179,9 @@ class _HomePageState extends State<HomePage> {
   );
   late final AppLifecycleListener _lifecycle;
 
+  /// Chờ app mở xong xuôi rồi mới vẽ sẵn hình nền.
+  Timer? _warm;
+
   @override
   void initState() {
     super.initState();
@@ -187,6 +190,9 @@ class _HomePageState extends State<HomePage> {
       _takeShared();
     });
     _load().then((_) => _takeShared());
+    _warm = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) Wallpaper.warm(context);
+    });
     if (_live != null) {
       _uploads; // Gửi tiếp ngay những gì còn chờ từ lần trước.
       unawaited(cleanTemporary(const DeviceOutbox().paths));
@@ -225,6 +231,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _warm?.cancel();
     _lifecycle.dispose();
     for (final sub in _syncSubs) {
       sub.cancel();
@@ -592,7 +599,8 @@ class _HomePageState extends State<HomePage> {
             AnimatedSwitcher(
                 duration: Motion.fade,
                 switchInCurve: Motion.ease,
-                switchOutCurve: Motion.ease,
+                // Trang cũ nằm yên phía sau, chỉ trang mới hiện dần lên trên.
+                switchOutCurve: const Threshold(0),
                 child: KeyedSubtree(key: ValueKey(_tab), child: home)),
             Align(
                 alignment: Alignment.bottomCenter,
@@ -633,9 +641,9 @@ class _HomePageState extends State<HomePage> {
               key: _pages,
               observers: [_heroes],
               pages: [
-                MaterialPage<void>(key: const ValueKey('list'), child: list),
+                TgPage<void>(key: const ValueKey('list'), child: list),
                 if (chat != null)
-                  MaterialPage<void>(key: _chatPage, child: chat),
+                  TgPage<void>(key: _chatPage, child: chat),
               ],
               onDidRemovePage: (page) {
                 // Vuốt hoặc bấm quay lại, chứ không phải đóng từ trong app.
@@ -811,7 +819,7 @@ class _HomePageState extends State<HomePage> {
         item(AppIcons.images, 'Kho chung', () {
           Navigator.push(
               context,
-              MaterialPageRoute<void>(
+              TgPageRoute<void>(
                   builder: (context) =>
                       _vault(onLeave: () => Navigator.pop(context))));
         }),

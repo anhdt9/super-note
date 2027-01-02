@@ -305,17 +305,42 @@ class Wallpaper extends StatelessWidget {
   /// Tăng một nấc mỗi lần gửi tin: các mảng màu dời chỗ như Telegram.
   final int turn;
 
+  /// Vẽ sẵn hình nền lúc app đang rảnh, để lần đầu mở kênh không bị khựng.
+  static void warm(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    if (!isMobile || size.isEmpty) return;
+    _Doodles(TgColors.of(context).pattern,
+            MediaQuery.devicePixelRatioOf(context))
+        .bake(size);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = TgColors.of(context);
-    return Stack(fit: StackFit.expand, children: [
+    final back = Stack(fit: StackFit.expand, children: [
       TweenAnimationBuilder(
           tween: Tween(end: turn.toDouble()),
           duration: const Duration(milliseconds: 500),
           curve: Motion.quint,
           builder: (_, turn, _) => RepaintBoundary(
               child: CustomPaint(painter: _Colors(colors.wallpaper, turn)))),
-      RepaintBoundary(child: CustomPaint(painter: _Doodles(colors.pattern))),
+      RepaintBoundary(
+          child: CustomPaint(
+              painter: _Doodles(colors.pattern,
+                  // Cửa sổ máy tính đổi cỡ liên tục, ảnh sẵn không có lợi.
+                  isMobile ? MediaQuery.devicePixelRatioOf(context) : null))),
+    ]);
+    return Stack(fit: StackFit.expand, children: [
+      // Bàn phím lên xuống không được kéo theo hình nền.
+      if (isMobile)
+        Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: MediaQuery.sizeOf(context).height,
+            child: back)
+      else
+        back,
       child,
     ]);
   }
@@ -373,8 +398,16 @@ class _Colors extends CustomPainter {
 }
 
 class _Doodles extends CustomPainter {
-  _Doodles(this.ink);
+  _Doodles(this.ink, this.density);
   final Color ink;
+
+  /// Vẽ trước thành ảnh ở mật độ này, vì hàng trăm hình nhỏ vẽ lại ở mỗi khung
+  /// thì rất tốn; null thì vẽ thẳng.
+  final double? density;
+
+  /// Ảnh vẽ trước, dùng chung cho mọi kênh.
+  static (Color, Size, double)? _bakedFor;
+  static ui.Image? _baked;
 
   static const _icons = [
     AppIcons.fileText, AppIcons.camera, //
@@ -388,6 +421,30 @@ class _Doodles extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final density = this.density;
+    if (density == null || size.isEmpty) return _draw(canvas, size);
+    bake(size);
+    canvas
+      ..save()
+      ..scale(1 / density)
+      ..drawImage(_baked!, Offset.zero, Paint())
+      ..restore();
+  }
+
+  void bake(Size size) {
+    final density = this.density!, look = (ink, size, density);
+    if (_bakedFor == look) return;
+    final recorder = ui.PictureRecorder();
+    _draw(Canvas(recorder)..scale(density), size);
+    final picture = recorder.endRecording();
+    _baked?.dispose();
+    _baked = picture.toImageSync(
+        (size.width * density).ceil(), (size.height * density).ceil());
+    picture.dispose();
+    _bakedFor = look;
+  }
+
+  void _draw(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
     final glyphs = [
       for (final icon in _icons)
@@ -430,7 +487,7 @@ class _Doodles extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Doodles old) => old.ink != ink;
+  bool shouldRepaint(_Doodles old) => old.ink != ink || old.density != density;
 }
 
 /// Nhãn nhỏ nổi trên hình nền: ngày, thông báo trống.
@@ -488,9 +545,81 @@ class BubbleClipper extends CustomClipper<Path> {
         : path;
   }
 
+  /// Phần thân, không kể đuôi. Chỗ có đuôi thì góc để vuông.
+  RRect body(Size size) {
+    final big = Radius.circular(tg.corner);
+    final joined = Radius.circular(tg.smallCorner);
+    final top = joinTop ? joined : big, bottom = joinBottom ? joined : Radius.zero;
+    return RRect.fromLTRBAndCorners(
+        incoming ? tail : 0, 0, size.width - (incoming ? 0 : tail), size.height,
+        topLeft: incoming ? top : big,
+        bottomLeft: incoming ? bottom : big,
+        topRight: incoming ? big : top,
+        bottomRight: incoming ? big : bottom);
+  }
+
+  /// Chỉ phần đuôi; null nếu tin này không có.
+  Path? tip(Size size) {
+    if (joinBottom) return null;
+    final bottom = size.height, width = size.width;
+    double x(double right) => incoming ? width - right : right;
+    return Path()
+      ..moveTo(x(width - tail), max(0, bottom - 16))
+      ..quadraticBezierTo(x(width - tail), bottom - 4, x(width), bottom)
+      ..lineTo(x(width - tail - 1), bottom)
+      ..lineTo(x(width - tail - 1), max(0, bottom - 16))
+      ..close();
+  }
+
   @override
   bool shouldReclip(BubbleClipper old) =>
       old.incoming != incoming ||
       old.joinTop != joinTop ||
       old.joinBottom != joinBottom;
+}
+
+/// Vẽ bong bóng bằng hình có sẵn. Cắt theo viền và đổ bóng mờ cho từng tin thì
+/// đẹp y như vậy mà mỗi khung tốn gấp nhiều lần.
+class BubblePainter extends CustomPainter {
+  const BubblePainter(
+      {required this.shape, required this.color, required this.shadow});
+  final BubbleClipper shape;
+  final Color color, shadow;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (color.a == 0) return;
+    // Đang mờ: hai phần chồng nhau sẽ đậm hơn, nên vẽ liền một hình.
+    if (color.a < 1) {
+      canvas.drawPath(shape.getClip(size), Paint()..color = color);
+      return;
+    }
+    final body = shape.body(size), tip = shape.tip(size);
+    const drop = Offset(0, .8);
+    final dark = Paint()..color = shadow, fill = Paint()..color = color;
+    if (shadow.a > 0) {
+      canvas.drawRRect(body.shift(drop), dark);
+      if (tip != null) canvas.drawPath(tip.shift(drop), dark);
+    }
+    canvas.drawRRect(body, fill);
+    if (tip != null) canvas.drawPath(tip, fill);
+  }
+
+  @override
+  bool shouldRepaint(BubblePainter old) =>
+      old.color != color ||
+      old.shadow != shadow ||
+      shape.shouldReclip(old.shape);
+}
+
+/// Cắt ảnh theo góc của bong bóng.
+class BubbleBody extends CustomClipper<RRect> {
+  const BubbleBody(this.shape);
+  final BubbleClipper shape;
+
+  @override
+  RRect getClip(Size size) => shape.body(size);
+
+  @override
+  bool shouldReclip(BubbleBody old) => shape.shouldReclip(old.shape);
 }

@@ -177,7 +177,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         'Giữ nguyên kênh, ngày giờ, chú thích, trả lời, ghim và tệp'),
                     onTap: () => Navigator.push(
                         context,
-                        MaterialPageRoute<void>(
+                        TgPageRoute<void>(
                             builder: (_) => TelegramImportPage(
                                 store: widget.store,
                                 onExpired: widget.onExpired))),
@@ -196,7 +196,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               (sync.running ? 'Đang nhận tin mới' : 'Đã dừng')),
                       onTap: () => Navigator.push(
                           context,
-                          MaterialPageRoute<void>(
+                          TgPageRoute<void>(
                               builder: (_) => TelegramSyncPage(sync: sync))),
                     ),
                   ),

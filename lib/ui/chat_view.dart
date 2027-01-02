@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -98,6 +99,15 @@ class ChatViewState extends State<ChatView> {
   final _floatingDay = ValueNotifier<String?>(null);
   Timer? _dayTimer;
 
+  /// Danh sách đã gom album và chỉ mục của nó, chỉ tính lại khi danh sách đổi.
+  List<Item>? _indexed;
+  List<List<Item>> _groupsMemo = const [];
+  final _byId = <String, Item>{}, _placeOf = <String, int>{};
+
+  /// Dòng đã dựng, kèm mọi thứ quyết định nó trông ra sao. Không có gì đổi thì
+  /// trả lại đúng widget cũ, Flutter sẽ bỏ qua cả dòng.
+  final _rows = <String, (Object, List<Item>, Widget)>{};
+
   /// Những gì đang vẽ, để đổi vị trí cuộn ra đúng tin.
   List<List<Item>> _shown = const [];
   int _shownTasks = 0;
@@ -189,6 +199,23 @@ class ChatViewState extends State<ChatView> {
     }
   }
 
+  List<List<Item>> get _groups {
+    final items = _feed.items;
+    if (identical(items, _indexed)) return _groupsMemo;
+    _indexed = items;
+    _byId.clear();
+    _placeOf.clear();
+    for (final item in items) {
+      _byId[item.id] = item;
+    }
+    _groupsMemo = groupAlbums(items);
+    for (final (n, group) in _groupsMemo.indexed) {
+      _placeOf[group.first.id] = n;
+    }
+    _rows.removeWhere((id, _) => !_placeOf.containsKey(id));
+    return _groupsMemo;
+  }
+
   void _savePlace() {
     // Chưa tìm xong chỗ cũ thì đừng ghi đè lên nó.
     if (_restoring || _tag != null) return;
@@ -236,8 +263,7 @@ class ChatViewState extends State<ChatView> {
     if (!here() || feed != _feed) return;
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || !_scroll.isAttached) return;
-    final index =
-        groupAlbums(feed.items).indexWhere((g) => g.any((i) => i.id == id));
+    final index = _groups.indexWhere((g) => g.any((i) => i.id == id));
     if (index >= 0) {
       _scroll.jumpTo(index: _tasks.length + index, alignment: edge);
     }
@@ -399,8 +425,7 @@ class ChatViewState extends State<ChatView> {
     if (first == 0 && !_jumping) _back.clear();
     // Nhảy xa: vị trí mới chỉ có sau khi danh sách dàn xong.
     if (_dayTimer?.isActive ?? false) _updateDay();
-    final total =
-        _tasks.length + groupAlbums(_feed.items).length;
+    final total = _tasks.length + _groups.length;
     if (last >= total - 5 && _feed.hasMore && _feed.error == null) {
       _feed.loadMore();
     }
@@ -503,8 +528,7 @@ class ChatViewState extends State<ChatView> {
     final id = target();
     final index = id == null
         ? -1
-        : groupAlbums(feed.items)
-            .indexWhere((g) => g.any((i) => i.id == id));
+        : _groups.indexWhere((g) => g.any((i) => i.id == id));
     if (index < 0 || !_scroll.isAttached) {
       showMessage(context, missing);
       return;
@@ -535,7 +559,8 @@ class ChatViewState extends State<ChatView> {
   }
 
   FutureOr<Item?> _resolve(String id) {
-    final local = _feed.items.where((i) => i.id == id).firstOrNull;
+    _groups;
+    final local = _byId[id];
     if (local != null) return local;
     if (_quotes.containsKey(id)) return _quotes[id];
     return _asking[id] ??= widget.store
@@ -725,7 +750,7 @@ class ChatViewState extends State<ChatView> {
       return;
     }
     Navigator.push(
-        context, MaterialPageRoute<void>(builder: (_) => _info()));
+        context, TgPageRoute<void>(builder: (_) => _info()));
   }
 
   late final _callbacks = BubbleCallbacks(
@@ -778,8 +803,10 @@ class ChatViewState extends State<ChatView> {
           }
           attach(() => toSources(files));
         },
-        child: LayoutBuilder(builder: (context, box) {
-          _roomForInfo = !isMobile && box.maxWidth >= 760;
+        // Điện thoại không có cột thứ ba; đo ở đây thì bàn phím nhích một nấc là
+        // dựng lại cả màn hình.
+        child: isMobile ? _chat(scheme) : LayoutBuilder(builder: (context, box) {
+          _roomForInfo = box.maxWidth >= 760;
           final chat = _chat(scheme);
           if (!_roomForInfo || !_infoOpen) return chat;
           return Row(children: [
@@ -797,10 +824,15 @@ class ChatViewState extends State<ChatView> {
 
   /// Đáy màn hình dành cho thao tác vuốt của hệ thống, kể cả khi máy ẩn thanh
   /// gợi ý. Nút micro nằm trong đó thì kéo để hủy hay khóa sẽ bị cướp mất.
-  double get _gestureZone {
-    if (!isMobile || View.of(context).viewInsets.bottom > 0) return 0;
-    final zone = MediaQuery.systemGestureInsetsOf(context).bottom;
-    return zone > 6 ? zone - 6 : 0;
+  double _gestureZone(BuildContext context) {
+    if (!isMobile) return 0;
+    final view = View.of(context);
+    // Bàn phím lên tới đâu thì bớt tới đó, không giật một nấc.
+    return max(
+        0,
+        MediaQuery.systemGestureInsetsOf(context).bottom -
+            6 -
+            view.viewInsets.bottom / view.devicePixelRatio);
   }
 
   Widget _chat(ColorScheme scheme) {
@@ -839,9 +871,8 @@ class ChatViewState extends State<ChatView> {
       body: Wallpaper(
         turn: _turn,
         child: Stack(key: _stage, children: [
-          SafeArea(
-            top: false,
-            minimum: EdgeInsets.only(bottom: _gestureZone),
+          _AboveEdge(
+            zone: _gestureZone,
             child: Column(children: [
               Expanded(
                 child: isMobile && _results == null
@@ -1318,7 +1349,7 @@ class ChatViewState extends State<ChatView> {
         listenable: Listenable.merge([_feed, widget.uploads]),
         builder: (context, _) {
           final tasks = _tasks.reversed.toList();
-          final groups = groupAlbums(_feed.items);
+          final groups = _groups;
           if (_restoring) return const SizedBox.expand();
           if (groups.isEmpty && tasks.isEmpty) {
             if (_feed.error != null) {
@@ -1360,6 +1391,20 @@ class ChatViewState extends State<ChatView> {
               reverse: true,
               padding: EdgeInsets.only(top: 8 + overlap, bottom: 8),
               itemCount: tasks.length + groups.length + 1,
+              // Dựng sẵn hai màn hình mỗi phía như mặc định thì mở kênh bị khựng.
+              cacheScreens: .5,
+              itemKey: (index) => ValueKey(index < tasks.length
+                  ? 'gửi ${tasks[index].id}'
+                  : index - tasks.length < groups.length
+                      ? groups[index - tasks.length].first.id
+                      : ''),
+              indexOfKey: (key) {
+                final id = (key as ValueKey<String>).value;
+                if (id.isEmpty) return tasks.length + groups.length;
+                if (_placeOf[id] case final at?) return tasks.length + at;
+                final at = tasks.indexWhere((t) => 'gửi ${t.id}' == id);
+                return at < 0 ? null : at;
+              },
               itemBuilder: (context, index) {
                 if (index < tasks.length) {
                   final task = tasks[index];
@@ -1439,8 +1484,28 @@ class ChatViewState extends State<ChatView> {
     final newDay = i == groups.length - 1 ||
         formatDay(groups[i + 1].first.createdAt) != day;
     final incoming = group.any((item) => item.sender != null);
-    return Column(
-      key: ValueKey(group.first.id),
+    final id = group.first.id;
+    final joinTop = i < groups.length - 1 && _joined(groups[i + 1], group);
+    final joinBottom = i > 0 && _joined(group, groups[i - 1]);
+    final highlighted = group.any((i) => i.id == _highlight);
+    final selecting = _selected.isNotEmpty;
+    final arrival = _arrivals[id];
+    final gap = group.map((i) => _gaps[i.id]).nonNulls.firstOrNull;
+    final quoted = group.map((i) => i.replyTo).nonNulls.firstOrNull;
+    final look = (
+      (left, maxWidth, joinTop, joinBottom, newDay ? day : null),
+      (highlighted, selecting, arrival, gap),
+      selecting
+          ? [for (final i in group) _selected.contains(i.id) ? 1 : 0].join()
+          : '',
+      quoted == null ? null : _byId[quoted] ?? _quotes[quoted],
+    );
+    if (_rows[id] case (final old, final items, final row)
+        when old == look && listEquals(items, group)) {
+      return row;
+    }
+    final row = Column(
+      key: ValueKey(id),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (newDay)
@@ -1452,17 +1517,17 @@ class ChatViewState extends State<ChatView> {
                 padding: const EdgeInsets.symmetric(vertical: 7),
                 child: Center(
                     child: GestureDetector(
-                  onTap: _selected.isEmpty ? _pickDate : null,
+                  onTap: selecting ? null : _pickDate,
                   child: ServicePill(formatDayLong(group.first.createdAt)),
                 )),
               ),
             ),
           ),
         Snapshot(
-          id: group.first.id,
+          id: id,
           all: _snapshots,
           builder: (boundary) => Arrive(
-            arrival: _arrivals[group.first.id],
+            arrival: arrival,
             builder: (_, stretch, solid) => ItemBubble(
               group: group,
               // Bản đang bay không được dùng chung khóa với bản nằm trong danh sách.
@@ -1470,24 +1535,24 @@ class ChatViewState extends State<ChatView> {
               store: widget.store,
               on: _callbacks,
               selected: _selected,
-              selecting: _selected.isNotEmpty,
+              selecting: selecting,
               maxWidth: maxWidth,
               stretch: stretch,
               solid: solid,
               shape: (
                 left: left || incoming,
-                joinTop: i < groups.length - 1 && _joined(groups[i + 1], group),
-                joinBottom: i > 0 && _joined(group, groups[i - 1]),
+                joinTop: joinTop,
+                joinBottom: joinBottom,
               ),
-              highlighted: group.any((i) => i.id == _highlight),
+              highlighted: highlighted,
             ),
           ),
         ),
-        if (group.map((i) => _gaps[i.id]).nonNulls.firstOrNull
-            case final gap?)
-          Closing(key: gap.key, height: gap.height),
+        if (gap != null) Closing(key: gap.key, height: gap.height),
       ],
     );
+    _rows[id] = (look, group, row);
+    return row;
   }
 
   Widget _older() {
@@ -1505,4 +1570,19 @@ class ChatViewState extends State<ChatView> {
       ),
     );
   }
+}
+
+/// Chừa lề dưới cho thao tác của hệ thống. Tự đo lại khi bàn phím nhích, còn
+/// [child] giữ nguyên nên cả màn hình không phải dựng theo.
+class _AboveEdge extends StatelessWidget {
+  const _AboveEdge({required this.zone, required this.child});
+  final double Function(BuildContext) zone;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+      builder: (context, _) => SafeArea(
+          top: false,
+          minimum: EdgeInsets.only(bottom: zone(context)),
+          child: child));
 }

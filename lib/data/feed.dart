@@ -165,7 +165,16 @@ class Feed extends ChangeNotifier {
   /// false nếu danh sách mới giống hệt danh sách cũ.
   bool _replaceAll(List<Item> next) {
     final old = items;
-    items = next;
+    final known = {for (final i in old) i.id: i};
+    // Mục không đổi thì giữ đối tượng cũ, để màn hình biết mà khỏi dựng lại.
+    items = [
+      for (final i in next)
+        switch (known[i.id]) {
+          final was? when was.sameAs(i) && was.thumbnailUrl == i.thumbnailUrl =>
+            was,
+          _ => i,
+        }
+    ];
     _sort();
     if (old.length != items.length) return true;
     for (var i = 0; i < old.length; i++) {

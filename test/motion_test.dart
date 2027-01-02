@@ -149,6 +149,84 @@ void main() {
     expect(find.byTooltip('Biểu tượng cảm xúc'), findsNothing);
   }, variant: android);
 
+  group('không dựng thừa', () {
+    Element rowOf(String text) => find
+        .ancestor(of: find.textContaining(text, findRichText: true),
+            matching: find.byType(ItemBubble))
+        .evaluate()
+        .first;
+
+    setUp(() async {
+      for (var i = 0; i < 6; i++) {
+        await store.addNote(a.id, 'dòng số $i.', createdAt: DateTime(2026, 1, 1, 8, i * 20));
+      }
+    });
+
+    testWidgets('gửi và xóa tin thì các dòng khác giữ nguyên', (tester) async {
+      await open(tester);
+      final row = rowOf('dòng số 3.'), widget = row.widget;
+      await tester.enterText(find.byType(TextField), 'tin mới');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Gửi'));
+      await tester.pumpAndSettle();
+      expect(rich('tin mới'), findsOneWidget);
+      expect(rowOf('dòng số 3.'), same(row));
+      expect(row.widget, same(widget));
+      await tester.longPress(rich('dòng số 5.'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Xóa').first);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(rich('dòng số 5.'), findsNothing);
+      expect(rowOf('dòng số 3.'), same(row));
+    }, variant: android);
+
+    testWidgets('bàn phím lên xuống không dựng lại tin nào', (tester) async {
+      await open(tester);
+      final widget = rowOf('dòng số 3.').widget;
+      final low = tester.getBottomLeft(find.byType(TextField)).dy;
+      addTearDown(tester.view.resetViewInsets);
+      for (final tall in [40.0, 160.0, 300.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: tall);
+        await tester.pump();
+        expect(tester.getBottomLeft(find.byType(TextField)).dy, lessThan(low - tall + 30));
+        expect(rowOf('dòng số 3.').widget, same(widget));
+      }
+    }, variant: android);
+
+    testWidgets('sửa tin gốc thì trích dẫn đổi theo', (tester) async {
+      final first = await store.addNote(a.id, 'gốc ban đầu', createdAt: DateTime(2026, 1, 1, 11));
+      await store.addNote(a.id, 'trả lời đây', createdAt: DateTime(2026, 1, 1, 12), replyTo: first.id);
+      await open(tester);
+      expect(rich('gốc ban đầu'), findsNWidgets(2));
+      await store.editText(first, 'gốc đã đổi');
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(rich('gốc ban đầu'), findsNothing);
+      expect(rich('gốc đã đổi'), findsNWidgets(2));
+    }, variant: android);
+
+    testWidgets('khung hình chậm thì chuyển động chờ, không nhảy cóc', (tester) async {
+      Steady.enabled = true;
+      addTearDown(() => Steady.enabled = false);
+      await tester.pumpWidget(const MaterialApp(home: Reveal(child: null)));
+      await tester.pumpWidget(const MaterialApp(
+          home: Align(alignment: Alignment.topLeft,
+              child: Reveal(curve: Curves.linear, child: SizedBox(height: 100)))));
+      await tester.pumpWidget(const MaterialApp(home: Align(alignment: Alignment.topLeft,
+          child: Reveal(curve: Curves.linear, child: null))));
+      await tester.pump();
+      double tall() => tester.getSize(find.byType(Reveal)).height;
+      expect(tall(), 100);
+      // Một khung mất 200 ms chỉ được tính là một bước ngắn.
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(tall(), closeTo(92, 1));
+      await tester.pumpAndSettle(const Duration(milliseconds: 16));
+      expect(tall(), 0);
+    });
+  });
+
   group('xem ảnh', () {
     setUp(() async {
       for (var i = 0; i < 2; i++) {

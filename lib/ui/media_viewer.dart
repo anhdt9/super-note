@@ -52,12 +52,15 @@ class _MediaViewerState extends State<MediaViewer>
 
   /// Kéo lên hoặc xuống để đóng; thả sớm thì ảnh về giữa.
   double _pulled = 0, _from = 0;
-  late final AnimationController _back = AnimationController(vsync: this, duration: Motion.move)
+  late final AnimationController _back = AnimationController(vsync: Steady(this), duration: Motion.move)
     ..addListener(() => setState(() =>
         _pulled = _from * (1 - const Decelerate().transform(_back.value))));
 
   /// Máy phát của trang video đang mở, để vẽ thanh tua ở thanh dưới.
   final _player = ValueNotifier<Player?>(null);
+
+  /// Các trang ảnh, giữ nguyên trong lúc kéo để không dựng lại theo ngón tay.
+  ((int, bool), Widget)? _built;
 
   @override
   void dispose() {
@@ -204,14 +207,7 @@ class _MediaViewerState extends State<MediaViewer>
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final item = widget.items[_index];
-    final size = MediaQuery.sizeOf(context);
-    final strip = _strip(item);
-    // Kéo càng xa nền càng trong, tới mức còn một nửa.
-    final dim = max(.5, 1 - _pulled.abs() / (size.width / 4));
-    final pages = PageView.builder(
+  Widget _pageView() => PageView.builder(
       controller: _pages,
       // Dựng sẵn hai ảnh kế bên để lướt tới là thấy ngay.
       allowImplicitScrolling: true,
@@ -226,6 +222,17 @@ class _MediaViewerState extends State<MediaViewer>
           padding: const EdgeInsets.symmetric(horizontal: 15),
           child: _page(i)),
     );
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.items[_index];
+    final size = MediaQuery.sizeOf(context);
+    final strip = _strip(item);
+    // Kéo càng xa nền càng trong, tới mức còn một nửa.
+    final dim = max(.5, 1 - _pulled.abs() / (size.width / 4));
+    final look = (_index, _zoomed);
+    if (_built?.$1 != look) _built = (look, _pageView());
+    final pages = _built!.$2;
     final caption = item.body.isEmpty
         ? null
         : Padding(
@@ -392,7 +399,7 @@ class _PhotoPageState extends State<_PhotoPage>
   final _view = TransformationController();
 
   /// Chạm đúp: phóng to gấp ba quanh chỗ chạm, hoặc trả về cỡ thường.
-  late final AnimationController _zoom = AnimationController(vsync: this, duration: Motion.move)
+  late final AnimationController _zoom = AnimationController(vsync: Steady(this), duration: Motion.move)
     ..addListener(() => _view.value = Matrix4Tween(
             begin: _start, end: _end)
         .transform(const Decelerate().transform(_zoom.value)))

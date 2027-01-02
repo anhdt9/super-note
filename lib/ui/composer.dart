@@ -159,7 +159,7 @@ class _ComposerState extends State<Composer>
                   child: SizedBox(
                     height: _tall,
                     child: Stack(children: [
-                      _emojiGrid(),
+                      _grid,
                       Positioned(
                         right: 10,
                         bottom: taken + 10,
@@ -421,19 +421,24 @@ class _ComposerState extends State<Composer>
         selection: TextSelection.collapsed(offset: range.start + text.length));
   }
 
-  Widget _emojiGrid() => GridView.extent(
-        maxCrossAxisExtent: 46,
-        padding: const EdgeInsets.all(8),
-        children: [
-          for (final e in _emoji.split(' '))
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _insert(e),
-              child: Center(
-                  child: Text(e, style: const TextStyle(fontSize: 25))),
-            ),
-        ],
-      );
+  /// Dựng một lần: bảng mở ra từng khung hình mà nội dung không đổi.
+  late final _grid = _emojiGrid();
+
+  Widget _emojiGrid() {
+    final all = _emoji.split(' ');
+    return GridView.builder(
+      gridDelegate:
+          const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 46),
+      padding: const EdgeInsets.all(8),
+      itemCount: all.length,
+      itemBuilder: (_, i) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _insert(all[i]),
+        child: Center(
+            child: Text(all[i], style: const TextStyle(fontSize: 25))),
+      ),
+    );
+  }
 
   Future<void> _attachSheet() async {
     if (DeviceGallery.supported) {
@@ -564,7 +569,7 @@ class _ComposerState extends State<Composer>
                     backgroundColor: WidgetStatePropertyAll(scheme.surface),
                     padding: const WidgetStatePropertyAll(EdgeInsets.zero)),
                 menuChildren: [
-                  SizedBox(width: 344, height: 320, child: _emojiGrid())
+                  SizedBox(width: 344, height: 320, child: _grid)
                 ],
                 builder: (context, menu, _) => _icon(
                     AppIcons.smiley,

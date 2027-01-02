@@ -22,24 +22,36 @@ class Pill extends StatelessWidget {
   final double radius, height;
 
   @override
-  Widget build(BuildContext context) => Material(
-        // Nền tối không thấy bóng đổ, nên thanh nổi sáng hơn nền một chút.
-        color: Color.alphaBlend(
-                Theme.of(context).brightness == Brightness.dark
-                    ? Colors.white.withValues(alpha: .05)
-                    : Colors.transparent,
-                Theme.of(context).colorScheme.surface)
-            .withValues(alpha: .95),
-        elevation: 1,
-        shadowColor: Colors.black38,
-        borderRadius: BorderRadius.circular(radius),
-        clipBehavior: Clip.antiAlias,
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final round = BorderRadius.circular(radius);
+    // Các thanh này nằm trên mọi khung hình lúc cuộn, nên không cắt theo viền:
+    // nội dung bên trong vốn không chạm mép.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+          // Nền tối không thấy bóng đổ, nên thanh nổi sáng hơn nền một chút.
+          color: Color.alphaBlend(
+                  dark ? Colors.white.withValues(alpha: .05) : Colors.transparent,
+                  Theme.of(context).colorScheme.surface)
+              .withValues(alpha: .95),
+          borderRadius: round,
+          boxShadow: dark
+              ? null
+              : const [
+                  BoxShadow(
+                      color: Color(0x26000000), blurRadius: 2, offset: Offset(0, 1))
+                ]),
+      child: Material(
+        type: MaterialType.transparency,
         child: InkWell(
+            borderRadius: round,
             onTap: onTap,
             child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: height),
                 child: child)),
-      );
+      ),
+    );
+  }
 }
 
 class TgMenuEntry {
@@ -120,11 +132,12 @@ class _MenuPanel extends StatelessWidget {
           return ((t - i / n * (1 - wave)) / wave).clamp(0, 1).toDouble();
         }
 
+        // Điện thoại: làm mờ nền và từng dòng, không gộp cả khung lại rồi mới mờ.
         return Opacity(
-          opacity: isMobile ? t : .2 + .8 * part(.3),
+          opacity: isMobile ? 1 : .2 + .8 * part(.3),
           child: PhysicalShape(
-            color: scheme.surface,
-            elevation: 6,
+            color: isMobile ? scheme.surface.withValues(alpha: t) : scheme.surface,
+            elevation: isMobile ? 6 * t : 6,
             shadowColor: Colors.black45,
             clipBehavior: Clip.antiAlias,
             clipper: _Grow(isMobile ? 1 : .5 + .5 * part(.6),
@@ -139,12 +152,9 @@ class _MenuPanel extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       for (final (i, e) in entries.indexed)
-                        Opacity(
-                          opacity: row(i),
-                          child: Transform.translate(
-                            offset: Offset(0, -6 * (1 - row(i))),
-                            child: _entry(context, e, scheme),
-                          ),
+                        Transform.translate(
+                          offset: Offset(0, -6 * (1 - row(i))),
+                          child: _entry(context, e, scheme, row(i)),
                         ),
                     ],
                   ),
@@ -157,7 +167,9 @@ class _MenuPanel extends StatelessWidget {
     );
   }
 
-  Widget _entry(BuildContext context, TgMenuEntry e, ColorScheme scheme) =>
+  /// [shown]: độ hiện của dòng, đưa thẳng vào màu cho nhẹ hơn là phủ lớp mờ.
+  Widget _entry(BuildContext context, TgMenuEntry e, ColorScheme scheme,
+          double shown) =>
       InkWell(
         onTap: () => Navigator.pop(context, e.value),
         child: Container(
@@ -166,13 +178,15 @@ class _MenuPanel extends StatelessWidget {
           child: Row(children: [
             Icon(e.icon,
                 size: isMobile ? 23 : 20,
-                color: e.danger ? scheme.error : scheme.onSurfaceVariant),
+                color: (e.danger ? scheme.error : scheme.onSurfaceVariant)
+                    .withValues(alpha: shown)),
             const SizedBox(width: 18),
             Flexible(
               child: Text(e.label,
                   style: TextStyle(
                       fontSize: tg.menuText,
-                      color: e.danger ? scheme.error : null)),
+                      color: (e.danger ? scheme.error : scheme.onSurface)
+                          .withValues(alpha: shown))),
             ),
           ]),
         ),
@@ -213,7 +227,7 @@ class _ReactionBarState extends State<ReactionBar>
     with SingleTickerProviderStateMixin {
   // 250 ms cho khung; các hình nảy ra lần lượt, xong trễ hơn một chút.
   late final _show = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 420))
+      vsync: Steady(this), duration: const Duration(milliseconds: 420))
     ..forward();
 
   @override
@@ -232,11 +246,10 @@ class _ReactionBarState extends State<ReactionBar>
         final open = const Overshoot(.5).transform(min(1, ms / 250));
         double pop(int i) => const Overshoot(1.5)
             .transform(((ms - 40 - i * 25) / 200).clamp(0, 1).toDouble());
-        return Opacity(
-          opacity: min(1, ms / 120),
-          child: PhysicalShape(
-            color: scheme.surface,
-            elevation: 6,
+        final shown = min(1.0, ms / 120);
+        return PhysicalShape(
+            color: scheme.surface.withValues(alpha: shown),
+            elevation: 6 * shown,
             shadowColor: Colors.black45,
             clipBehavior: Clip.antiAlias,
             clipper: _Grow(min(1, .2 + .8 * open), 1, 40),
@@ -265,7 +278,6 @@ class _ReactionBarState extends State<ReactionBar>
                 ]),
               ),
             ),
-          ),
         );
       },
     );

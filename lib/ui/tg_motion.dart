@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:flutter/scheduler.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoRouteTransitionMixin;
 import 'package:material_ui/material_ui.dart';
@@ -52,6 +53,67 @@ abstract final class Motion {
   static const bulletin = AnimationStyle(
       duration: Duration(milliseconds: 255),
       reverseDuration: Duration(milliseconds: 175));
+}
+
+/// Nhịp cho các chuyển động: khung nào dựng lâu thì chuyển động chờ nó chứ không
+/// nhảy cóc qua. Telegram cũng giới hạn mỗi bước như vậy.
+class Steady implements TickerProvider {
+  const Steady(this._from);
+  final TickerProvider _from;
+
+  static const _most = Duration(milliseconds: 20);
+
+  /// Bài kiểm thử tua thời gian từng đoạn dài nên phải tắt.
+  @visibleForTesting
+  static bool enabled = true;
+
+  @override
+  Ticker createTicker(TickerCallback onTick) {
+    var last = Duration.zero, shown = Duration.zero;
+    return _from.createTicker((elapsed) {
+      if (!enabled) return onTick(elapsed);
+      if (elapsed < last || elapsed == Duration.zero) {
+        last = shown = Duration.zero;
+      }
+      final step = elapsed - last;
+      shown += step > _most ? _most : step;
+      last = elapsed;
+      onTick(shown);
+    });
+  }
+}
+
+AnimationController _steady(TransitionRoute<Object?> route) =>
+    AnimationController(
+        vsync: Steady(route.navigator!),
+        duration: route.transitionDuration,
+        reverseDuration: route.reverseTransitionDuration,
+        debugLabel: route.debugLabel);
+
+/// Trang mở bằng lệnh.
+class TgPageRoute<T> extends MaterialPageRoute<T> {
+  TgPageRoute({required super.builder});
+  @override
+  AnimationController createAnimationController() => _steady(this);
+}
+
+/// Trang nằm trong danh sách trang của màn hình chính.
+class TgPage<T> extends MaterialPage<T> {
+  const TgPage({required super.child, super.key});
+  @override
+  Route<T> createRoute(BuildContext context) => _TgPageRoute<T>(this);
+}
+
+class _TgPageRoute<T> extends PageRoute<T>
+    with MaterialRouteTransitionMixin<T> {
+  _TgPageRoute(TgPage<T> page) : super(settings: page);
+  @override
+  Widget buildContent(BuildContext context) =>
+      (settings as TgPage<T>).child;
+  @override
+  bool get maintainState => true;
+  @override
+  AnimationController createAnimationController() => _steady(this);
 }
 
 /// Android mở trang bằng cách hiện dần và dịch 48 dp; đang vuốt mép để quay lại
@@ -113,6 +175,8 @@ class _DialogRoute<T> extends RawDialogRoute<T> {
   final Duration reverse;
   @override
   Duration get reverseTransitionDuration => reverse;
+  @override
+  AnimationController createAnimationController() => _steady(this);
 }
 
 /// Lớp nổi có thời lượng đóng khác thời lượng mở.
@@ -182,10 +246,12 @@ class Reveal extends StatefulWidget {
 }
 
 class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
-  late final _open = AnimationController(
-      vsync: this,
+  /// Chỉ tạo khi có gì để hiện; phần lớn các dòng không bao giờ dùng tới.
+  AnimationController? _run;
+  AnimationController get _open => _run ??= AnimationController(
+      vsync: Steady(this),
       duration: widget.duration,
-      value: widget.child == null ? 0 : 1);
+      value: _last == null ? 0 : 1);
   late Widget? _last = widget.child;
 
   @override
@@ -193,8 +259,9 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     super.didUpdateWidget(old);
     final child = widget.child;
     if (child != null) {
+      final open = _open;
       _last = child;
-      _open.forward();
+      if (!open.isCompleted) open.forward();
     } else if (old.child != null) {
       _open.reverse();
     }
@@ -202,12 +269,14 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
-    _open.dispose();
+    _run?.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) => _last == null
+      ? const SizedBox.shrink()
+      : AnimatedBuilder(
         animation: _open,
         builder: (context, _) {
           final last = _last;
@@ -258,10 +327,11 @@ class Appear extends StatefulWidget {
 }
 
 class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
-  late final _shown = AnimationController(
-      vsync: this,
+  AnimationController? _run;
+  AnimationController get _shown => _run ??= AnimationController(
+      vsync: Steady(this),
       duration: widget.duration,
-      value: widget.child == null || widget.fromStart ? 0 : 1);
+      value: _last == null || widget.fromStart ? 0 : 1);
   late Widget? _last = widget.child;
 
   @override
@@ -274,8 +344,9 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
   void didUpdateWidget(Appear old) {
     super.didUpdateWidget(old);
     if (widget.child != null) {
+      final shown = _shown;
       _last = widget.child;
-      if (!_shown.isCompleted) _shown.forward();
+      if (!shown.isCompleted) shown.forward();
     } else if (old.child != null) {
       _shown.reverse();
     }
@@ -283,12 +354,14 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
-    _shown.dispose();
+    _run?.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) => _last == null
+      ? const SizedBox.shrink()
+      : AnimatedBuilder(
         animation: _shown,
         builder: (context, _) {
           final last = _last;
@@ -376,7 +449,7 @@ class _MovingRowState extends State<MovingRow>
     final box = context.findRenderObject();
     if (steps == 0 || box is! RenderBox || !box.hasSize) return;
     final move = _move ??=
-        AnimationController(vsync: this, duration: Motion.move);
+        AnimationController(vsync: Steady(this), duration: Motion.move);
     final left = _from * (1 - Motion.list.transform(move.value));
     _from = steps * box.size.height + (move.isAnimating ? left : 0);
     move.forward(from: 0);
@@ -417,7 +490,8 @@ class Closing extends StatefulWidget {
 class _ClosingState extends State<Closing>
     with SingleTickerProviderStateMixin {
   late final _closed =
-      AnimationController(vsync: this, duration: Motion.move)..forward();
+      AnimationController(vsync: Steady(this), duration: Motion.move)
+        ..forward();
 
   @override
   void dispose() {
@@ -488,7 +562,7 @@ class _ArriveState extends State<Arrive> with SingleTickerProviderStateMixin {
     if (arrival == null || !arrival.running) return;
     _run?.dispose();
     final run = _run =
-        AnimationController(vsync: this, duration: Motion.arrive);
+        AnimationController(vsync: Steady(this), duration: Motion.arrive);
     if (arrival.from != null) {
       _above.show();
       run.addStatusListener((status) {
@@ -542,6 +616,11 @@ class _ArriveState extends State<Arrive> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final run = _run;
+    // Tin cũ thì chỉ là chính nó, khỏi bọc thêm.
+    if (widget.arrival == null && run == null) {
+      return SizedBox(
+          width: double.infinity, child: widget.builder(context, 0, 1));
+    }
     final flies = _above.isShowing;
     final row = SizedBox(
         width: double.infinity, child: widget.builder(context, 0, 1));

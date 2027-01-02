@@ -102,7 +102,7 @@ class Dust extends StatefulWidget {
 class _DustState extends State<Dust> with SingleTickerProviderStateMixin {
   static const _seconds = 1.7;
   late final _time = AnimationController(
-      vsync: this,
+      vsync: Steady(this),
       duration: Duration(milliseconds: (_seconds * 1000).round()),
       upperBound: _seconds)
     ..addStatusListener((status) {
@@ -223,7 +223,7 @@ class _Burst extends StatefulWidget {
 
 class _BurstState extends State<_Burst> with SingleTickerProviderStateMixin {
   late final _time = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 900))
+      vsync: Steady(this), duration: const Duration(milliseconds: 900))
     ..addStatusListener((status) {
       if (status.isCompleted) widget.onDone();
     })
@@ -309,7 +309,7 @@ class _ThemeRevealState extends State<ThemeReveal>
     with SingleTickerProviderStateMixin {
   final _boundary = GlobalKey();
   late final _open = AnimationController(
-      vsync: this, duration: Motion.sheetIn)
+      vsync: Steady(this), duration: Motion.sheetIn)
     ..addStatusListener((status) {
       if (status.isCompleted) _clear();
     });
