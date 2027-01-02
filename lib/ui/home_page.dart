@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../auth/google_auth.dart';
@@ -23,6 +24,7 @@ import 'item_bubble.dart';
 import 'lock_gate.dart';
 import 'settings_page.dart';
 import 'telegram_theme.dart';
+import 'tg_metrics.dart';
 import 'tg_widgets.dart';
 
 class HomePage extends StatefulWidget {
@@ -105,6 +107,11 @@ class _HomePageState extends State<HomePage> {
   final _picked = <String>{};
   double _sideWidth = 320;
   final _root = GlobalKey<ScaffoldState>();
+
+  /// Màn hình hẹp: danh sách và khung chat là hai trang, để trượt qua lại.
+  final _pages = GlobalKey<NavigatorState>();
+  static const _chatPage = ValueKey('chat');
+  bool _inner = false;
   final _searchFocus = FocusNode();
 
   /// Mục mới nhất của mỗi kênh, để xem trước và sắp xếp.
@@ -198,7 +205,7 @@ class _HomePageState extends State<HomePage> {
   late final List<StreamSubscription<void>> _syncSubs;
 
   /// Hỏi Drive xem thiết bị khác có đổi gì không.
-  Future<void> _sync() async {
+  Future<void> _sync({bool asked = false}) async {
     try {
       await _live?.sync();
       if (!mounted) return;
@@ -206,8 +213,9 @@ class _HomePageState extends State<HomePage> {
       if (_channels == null) await _load();
     } on SignInRequired {
       if (mounted) widget.onExpired();
-    } catch (_) {
+    } catch (e) {
       // Mất mạng: vẫn xem được dữ liệu trên máy, lần sau hỏi tiếp.
+      if (asked && mounted) showMessage(context, 'Chưa cập nhật được: $e');
     }
   }
 
@@ -596,16 +604,38 @@ class _HomePageState extends State<HomePage> {
                         child: Center(
                             child: ServicePill('Chọn một kênh để bắt đầu')))),
           ])
-        : chat ?? list;
+        : NotificationListener<NavigationNotification>(
+            onNotification: (n) {
+              if (n.canHandlePop != _inner) {
+                setState(() => _inner = n.canHandlePop);
+              }
+              return false;
+            },
+            child: Navigator(
+              key: _pages,
+              pages: [
+                MaterialPage<void>(key: const ValueKey('list'), child: list),
+                if (chat != null)
+                  MaterialPage<void>(key: _chatPage, child: chat),
+              ],
+              onDidRemovePage: (page) {
+                // Vuốt hoặc bấm quay lại, chứ không phải đóng từ trong app.
+                if (page.key == _chatPage && _selectedId != null) _open(null);
+              },
+            ),
+          );
     return PopScope(
-      canPop: (wide || chat == null) &&
+      canPop: (wide || !_inner && chat == null) &&
           !_showArchived &&
           _groupId == null &&
           _tab == 0 &&
           _picked.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        !wide && chat != null ? _open(null) : _back();
+        // Hỏi trang bên trong trước: nó có thể đang chọn tin hoặc đang tìm.
+        !wide && (_inner || chat != null)
+            ? _pages.currentState?.maybePop()
+            : _back();
       },
       child: Scaffold(
         key: _root,
@@ -683,13 +713,15 @@ class _HomePageState extends State<HomePage> {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
                     width: 92,
-                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    height: 48,
                     decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(28),
                         color: i == _tab
                             ? scheme.primary.withValues(alpha: .15)
                             : null),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
                       Icon(i == _tab ? active : icon,
                           color: i == _tab ? scheme.primary : null),
                       Text(label,
@@ -792,7 +824,9 @@ class _HomePageState extends State<HomePage> {
       focusNode: _searchFocus,
       onChanged: _onSearch,
       style: TextStyle(fontSize: isMobile ? 16 : 14),
+      textAlignVertical: TextAlignVertical.center,
       decoration: InputDecoration(
+        constraints: BoxConstraints(minHeight: tg.search),
         hintText: 'Tìm kiếm',
         hintStyle: TextStyle(color: scheme.onSurfaceVariant),
         prefixIcon: isMobile
@@ -808,7 +842,7 @@ class _HomePageState extends State<HomePage> {
         fillColor: scheme.surfaceContainerHighest,
         isDense: true,
         contentPadding: EdgeInsets.symmetric(
-            horizontal: 16, vertical: isMobile ? 13 : 10),
+            horizontal: 16, vertical: isMobile ? 12 : 8),
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(24),
             borderSide: BorderSide.none),
@@ -1048,27 +1082,34 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  List<String?> get _folderOrder => [null, ..._folders.toList()..sort()];
+
   Widget _folderStrip() {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = TgColors.of(context);
     return Container(
-      width: 74,
-      color: scheme.surfaceContainerHighest,
+      width: 72,
+      color: colors.strip,
       child: ListView(children: [
-        SizedBox(height: 54, child: _menuButton()),
-        for (final folder in [null, ..._folders.toList()..sort()])
+        SizedBox(
+            height: 54,
+            child: IconTheme.merge(
+                data: IconThemeData(color: colors.stripText),
+                child: _menuButton())),
+        for (final folder in _folderOrder)
           InkWell(
             onTap: () => setState(() => _folder = folder),
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
-              color: folder == _folder
-                  ? scheme.primary.withValues(alpha: .12)
-                  : null,
+              color: folder == _folder ? Colors.white10 : null,
               child: Column(children: [
-                Icon(folder == null ? AppIcons.chatsCircleFill : AppIcons.folderFill,
+                Icon(
+                    folder == null
+                        ? AppIcons.chatsCircleFill
+                        : AppIcons.folderFill,
                     size: 28,
                     color: folder == _folder
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant),
+                        ? colors.stripActive
+                        : colors.stripText),
                 const SizedBox(height: 2),
                 Text(folder ?? 'Tất cả',
                     maxLines: 1,
@@ -1077,8 +1118,8 @@ class _HomePageState extends State<HomePage> {
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                         color: folder == _folder
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant)),
+                            ? colors.stripActive
+                            : colors.stripText)),
               ]),
             ),
           ),
@@ -1092,7 +1133,7 @@ class _HomePageState extends State<HomePage> {
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       child: Row(children: [
-        for (final folder in [null, ..._folders.toList()..sort()])
+        for (final folder in _folderOrder)
           InkWell(
             borderRadius: BorderRadius.circular(18),
             onTap: () => setState(() => _folder = folder),
@@ -1132,6 +1173,27 @@ class _HomePageState extends State<HomePage> {
         ),
       );
     }
+    // Vuốt ngang giữa các thư mục, như Telegram trên điện thoại.
+    final tabs = isMobile &&
+        _folders.isNotEmpty &&
+        !_showArchived &&
+        _groupId == null;
+    if (!tabs) return _channelsIn(all, _folder);
+    final order = _folderOrder;
+    return Column(children: [
+      _folderTabs(),
+      Expanded(
+        child: _FolderPages(
+            key: ValueKey(order.join('/')),
+            folders: order,
+            current: _folder,
+            onChanged: (folder) => setState(() => _folder = folder),
+            builder: (folder) => _channelsIn(all, folder)),
+      ),
+    ]);
+  }
+
+  Widget _channelsIn(List<Channel> all, String? folder) {
     final group = _group;
     final channels = all.where((c) => c.parentId == _groupId).toList();
     final archived = channels.where((c) => c.archived).toList();
@@ -1139,22 +1201,18 @@ class _HomePageState extends State<HomePage> {
         c.archived == _showArchived &&
         (_showArchived ||
             group != null ||
-            _folder == null ||
-            c.folders.contains(_folder))));
+            folder == null ||
+            c.folders.contains(folder))));
     final archiveRow = archived.isNotEmpty &&
         !_showArchived &&
-        (_folder == null || group != null);
+        (folder == null || group != null);
     final general = group != null && !_showArchived;
     final places = {for (final (i, c) in visible.indexed) c.id: i};
-    return Column(children: [
-      if (isMobile && _folders.isNotEmpty && !_showArchived && group == null)
-        _folderTabs(),
-      Expanded(
-        child: RefreshIndicator(
-          onRefresh: _load,
+    return RefreshIndicator(
+          onRefresh: () => _live == null ? _load() : _sync(asked: true),
           child: ListView.builder(
             // Quay lại từ một kênh thì vẫn ở đúng chỗ đang cuộn.
-            key: PageStorageKey('$_groupId/$_folder/$_showArchived'),
+            key: PageStorageKey('$_groupId/$folder/$_showArchived'),
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.only(bottom: isMobile ? 150 : 8),
             // Kênh đổi thứ tự thì dời dòng cũ, khỏi dàn lại chữ mọi dòng.
@@ -1168,14 +1226,14 @@ class _HomePageState extends State<HomePage> {
               if (i >= 0 && i < visible.length) {
                 return KeyedSubtree(
                     key: ValueKey(visible[i].id),
-                    child: _channelTile(visible[i]));
+                    child: _swipeable(visible[i], _channelTile(visible[i])));
               }
               // Mục gửi thẳng vào kênh, không thuộc chủ đề nào.
               if (i >= 0) return _channelTile(group!, general: true);
               return _row(
                 avatar: GradientCircle(
                     colors: const [Color(0xFFB8C2CC), Color(0xFF9AA6B2)],
-                    size: isMobile ? 56 : 46,
+                    size: tg.avatar,
                     child: const Icon(AppIcons.archiveFill)),
                 title: 'Đã lưu trữ',
                 lines: [
@@ -1186,9 +1244,50 @@ class _HomePageState extends State<HomePage> {
               );
             },
           ),
+        );
+  }
+
+  /// Vuốt dòng sang trái để lưu trữ. Khi đã có thư mục thì vuốt ngang là chuyển
+  /// thư mục, giống cách Telegram chọn.
+  Widget _swipeable(Channel c, Widget tile) {
+    if (!isMobile ||
+        _picked.isNotEmpty ||
+        _folders.isNotEmpty && !_showArchived && _groupId == null) {
+      return tile;
+    }
+    return Dismissible(
+      key: ValueKey('vuốt ${c.id}'),
+      direction: DismissDirection.endToStart,
+      dismissThresholds: const {DismissDirection.endToStart: .35},
+      background: ColoredBox(
+        color: const Color(0xFF66A9E0),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 26),
+            child: Icon(c.archived ? AppIcons.boxArrowUp : AppIcons.archiveFill,
+                color: Colors.white),
+          ),
         ),
       ),
-    ]);
+      // Dòng trượt về chỗ cũ rồi mới rời danh sách khi Drive đã nhận.
+      confirmDismiss: (_) async {
+        HapticFeedback.lightImpact();
+        unawaited(_archive(c));
+        return false;
+      },
+      child: tile,
+    );
+  }
+
+  Future<void> _archive(Channel c) async {
+    final archived = !c.archived;
+    await _update(c.copyWith(archived: archived));
+    if (!mounted || _byId(c.id)?.archived != archived) return;
+    showUndo(context, archived ? 'Đã lưu trữ kênh' : 'Đã bỏ lưu trữ', () async {
+      final now = _byId(c.id);
+      if (now != null) await _update(now.copyWith(archived: !archived));
+    });
   }
 
   /// Một dòng của danh sách kênh; [selected] thì chữ trắng trên nền xanh.
@@ -1210,7 +1309,7 @@ class _HomePageState extends State<HomePage> {
     final body = IconTheme.merge(
       data: IconThemeData(color: hint),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (avatar != null) ...[avatar, const SizedBox(width: 11)],
+        if (avatar != null) ...[avatar, SizedBox(width: tg.rowGap)],
         Expanded(
           child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1224,7 +1323,7 @@ class _HomePageState extends State<HomePage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: isMobile ? 16.5 : 14,
+                            fontSize: tg.name,
                             fontWeight: FontWeight.w600,
                             color: selected ? Colors.white : null)),
                   ),
@@ -1232,7 +1331,7 @@ class _HomePageState extends State<HomePage> {
                 ]),
                 const SizedBox(height: 3),
                 DefaultTextStyle.merge(
-                  style: TextStyle(fontSize: isMobile ? 15 : 13.5, color: hint),
+                  style: TextStyle(fontSize: tg.preview, color: hint),
                   child: Row(children: [
                     Expanded(
                         child: Column(
@@ -1248,18 +1347,27 @@ class _HomePageState extends State<HomePage> {
     );
     return Material(
       color: selected ? TgColors.of(context).selected : Colors.transparent,
-      shape: compact && isMobile
-          ? Border(bottom: BorderSide(color: scheme.outlineVariant))
-          : null,
+      shape: !isMobile
+          ? null
+          : _RowDivider(scheme.outlineVariant, compact ? 0 : tg.textStart),
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         onSecondaryTapUp:
             onMenu == null ? null : (d) => onMenu(d.globalPosition),
-        child: Padding(
-            padding: EdgeInsets.symmetric(
-                horizontal: isMobile ? 14 : 10, vertical: 7),
-            child: body),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: compact ? 0 : tg.row),
+          child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                  compact && isMobile ? 14 : tg.rowInset,
+                  7,
+                  isMobile ? 14 : 10,
+                  7),
+              child: Align(
+                  alignment: Alignment.centerLeft,
+                  heightFactor: 1,
+                  child: body)),
+        ),
       ),
     );
   }
@@ -1332,7 +1440,7 @@ class _HomePageState extends State<HomePage> {
       avatar: compact
           ? null
           : Stack(clipBehavior: Clip.none, children: [
-              ChannelAvatar(c, size: isMobile ? 56 : 46, square: isGroup),
+              ChannelAvatar(c, size: tg.avatar, square: isGroup),
               if (_picked.contains(c.id))
                 const Positioned(right: -3, bottom: -3, child: _Picked()),
             ]),
@@ -1352,7 +1460,7 @@ class _HomePageState extends State<HomePage> {
                     size: 16,
                     color: selected ? Colors.white : TgColors.of(context).meta),
               const SizedBox(width: 3),
-              Text(time, style: TextStyle(fontSize: 12.5, color: hint)),
+              Text(time, style: TextStyle(fontSize: tg.time, color: hint)),
             ]),
       lines: [
         if (topics.isNotEmpty)
@@ -1403,13 +1511,13 @@ class _HomePageState extends State<HomePage> {
                 avatar: names[item.channelId] == null
                     ? null
                     : ChannelAvatar(names[item.channelId]!,
-                        size: isMobile ? 56 : 46),
+                        size: tg.avatar),
                 title: [
                   ?names[names[item.channelId]?.parentId]?.name,
                   names[item.channelId]?.name ?? '',
                 ].join(' › '),
                 time: Text(formatListTime(item.createdAt),
-                    style: const TextStyle(fontSize: 12.5)),
+                    style: TextStyle(fontSize: tg.time)),
                 lines: [
                   Text(item.kind.isText ? summaryOf(item) : item.name,
                       maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1427,6 +1535,73 @@ class _HomePageState extends State<HomePage> {
                   onPressed: feed.loadMore, child: const Text('Xem thêm')),
           ]);
         },
+      );
+}
+
+/// Đường kẻ dưới mỗi dòng, bắt đầu từ chỗ có chữ.
+class _RowDivider extends Border {
+  _RowDivider(Color color, this.indent)
+      : super(bottom: BorderSide(color: color, width: .6));
+  final double indent;
+
+  @override
+  void paint(Canvas canvas, Rect rect,
+          {TextDirection? textDirection,
+          BoxShape shape = BoxShape.rectangle,
+          BorderRadius? borderRadius}) =>
+      canvas.drawLine(rect.bottomLeft + Offset(indent, -.3),
+          rect.bottomRight - const Offset(0, .3), bottom.toPaint());
+}
+
+/// Các thư mục đặt cạnh nhau, vuốt ngang để chuyển.
+class _FolderPages extends StatefulWidget {
+  const _FolderPages(
+      {super.key,
+      required this.folders,
+      required this.current,
+      required this.onChanged,
+      required this.builder});
+  final List<String?> folders;
+  final String? current;
+  final void Function(String?) onChanged;
+  final Widget Function(String?) builder;
+
+  @override
+  State<_FolderPages> createState() => _FolderPagesState();
+}
+
+class _FolderPagesState extends State<_FolderPages> {
+  late final _pages = PageController(initialPage: _at);
+
+  /// Đang tự trượt tới thư mục vừa bấm: bỏ qua các trang lướt ngang.
+  bool _moving = false;
+  int get _at => widget.folders.indexOf(widget.current).clamp(0, 1 << 20);
+
+  @override
+  void didUpdateWidget(_FolderPages old) {
+    super.didUpdateWidget(old);
+    if (!_pages.hasClients || _pages.page?.round() == _at) return;
+    _moving = true;
+    _pages
+        .animateToPage(_at,
+            duration: const Duration(milliseconds: 220), curve: Curves.easeOut)
+        .whenComplete(() => _moving = false);
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PageView.builder(
+        controller: _pages,
+        itemCount: widget.folders.length,
+        onPageChanged: (i) {
+          if (!_moving) widget.onChanged(widget.folders[i]);
+        },
+        itemBuilder: (_, i) => widget.builder(widget.folders[i]),
       );
 }
 

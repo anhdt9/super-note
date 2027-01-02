@@ -11,6 +11,7 @@ class UploadSource {
     required this.open,
     this.kind,
     this.duration,
+    this.waveform,
     this.path,
     this.temporary = false,
   });
@@ -21,6 +22,7 @@ class UploadSource {
   /// Ép loại, ví dụ ghi âm; mặc định suy ra từ [mimeType].
   final ItemKind? kind;
   final Duration? duration;
+  final String? waveform;
 
   /// File trên máy, để gửi tiếp sau khi mở lại app; null nếu chỉ có trong bộ nhớ.
   final String? path;
@@ -39,6 +41,7 @@ class UploadSource {
           'mime': mimeType,
           'kind': ?kind?.name,
           'ms': ?duration?.inMilliseconds,
+          'wave': ?waveform,
           if (temporary) 'temp': true,
         };
 }

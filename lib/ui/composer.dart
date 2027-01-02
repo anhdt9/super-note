@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +13,7 @@ import '../prefs.dart';
 import 'app_icons.dart';
 import 'attach_sheet.dart';
 import 'item_bubble.dart';
+import 'tg_metrics.dart';
 import 'tg_widgets.dart';
 
 const _emoji =
@@ -58,6 +60,12 @@ class _ComposerState extends State<Composer> {
   VoiceRecorder? _recorder;
   Timer? _ticker;
 
+  /// Điện thoại giữ nút để ghi. [_holding]: ngón tay còn trên nút. [_locked]:
+  /// đã kéo lên để khóa, nhấc tay vẫn ghi tiếp.
+  bool _holding = false, _locked = false;
+  double _slide = 0;
+  static const _cancelAt = 100.0, _lockAt = 60.0;
+
   @override
   void initState() {
     super.initState();
@@ -88,6 +96,7 @@ class _ComposerState extends State<Composer> {
     _saveDraft();
     _lifecycle.dispose();
     _ticker?.cancel();
+    _hint?.cancel();
     final recorder = _recorder;
     if (recorder != null) recorder.cancel().whenComplete(recorder.dispose);
     _input.dispose();
@@ -171,6 +180,7 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _startRecording() async {
+    if (_recorder != null) return;
     final recorder = VoiceRecorder();
     try {
       if (!await recorder.start()) {
@@ -181,20 +191,86 @@ class _ComposerState extends State<Composer> {
       recorder.dispose();
       return widget.onError('Không ghi âm được: $e');
     }
-    if (!mounted) {
+    // Đã nhấc tay trong lúc micro đang mở hoặc đang hỏi quyền.
+    final released = isMobile && !_holding && !_locked;
+    if (!mounted || released) {
       await recorder.cancel();
-      return recorder.dispose();
+      recorder.dispose();
+      if (mounted) _holdHint();
+      return;
     }
+    if (isMobile) HapticFeedback.mediumImpact();
     setState(() => _recorder = recorder);
     _ticker = Timer.periodic(
         const Duration(milliseconds: 500), (_) => setState(() {}));
+  }
+
+  /// Nhắc ngay trên nút; thanh báo ở đáy màn hình sẽ che mất nút.
+  Timer? _hint;
+  void _holdHint() {
+    _hint?.cancel();
+    setState(() => _hint = Timer(const Duration(seconds: 2), () {
+          setState(() => _hint = null);
+        }));
+  }
+
+  void _holdStart(LongPressStartDetails _) {
+    _hint?.cancel();
+    setState(() => _hint = null);
+    _holding = true;
+    _locked = false;
+    _slide = 0;
+    _startRecording();
+  }
+
+  void _holdMove(LongPressMoveUpdateDetails d) {
+    if (!_holding || _recorder == null) return;
+    final moved = d.offsetFromOrigin;
+    if (moved.dx <= -_cancelAt) {
+      _holding = false;
+      HapticFeedback.lightImpact();
+      _stopRecording(send: false);
+    } else if (moved.dy <= -_lockAt && moved.dy.abs() > moved.dx.abs()) {
+      HapticFeedback.lightImpact();
+      setState(() {
+        _holding = false;
+        _locked = true;
+      });
+    } else {
+      setState(() => _slide = moved.dx.clamp(-_cancelAt, 0).toDouble());
+    }
+  }
+
+  /// Hệ thống giành mất cú chạm (cuộc gọi đến, vuốt về màn hình chính): không tự
+  /// gửi cũng không bỏ, chuyển sang khóa để người dùng chọn.
+  void _holdLost() {
+    if (!_holding) return;
+    setState(() {
+      _holding = false;
+      _locked = _recorder != null;
+    });
+  }
+
+  void _holdEnd() {
+    if (!_holding) return;
+    _holding = false;
+    final recorder = _recorder;
+    if (recorder == null) return;
+    // Chạm nhầm: quá ngắn để là một tin thoại.
+    final short = recorder.elapsed < const Duration(milliseconds: 700);
+    _stopRecording(send: !short);
+    if (short) _holdHint();
   }
 
   Future<void> _stopRecording({required bool send}) async {
     final recorder = _recorder;
     if (recorder == null) return;
     _ticker?.cancel();
-    setState(() => _recorder = null);
+    setState(() {
+      _recorder = null;
+      _holding = _locked = false;
+      _slide = 0;
+    });
     try {
       if (send) {
         final source = await recorder.finish();
@@ -311,9 +387,27 @@ class _ComposerState extends State<Composer> {
             Icon(AppIcons.recordFill, color: scheme.error, size: 16),
             const SizedBox(width: 8),
             Expanded(child: Text(formatDuration(recorder.elapsed))),
-            TextButton(
-                onPressed: () => _stopRecording(send: false),
-                child: const Text('Hủy')),
+            if (_holding)
+              // Chữ đi theo ngón tay và mờ dần khi sắp hủy.
+              Transform.translate(
+                offset: Offset(_slide / 2, 0),
+                child: Opacity(
+                  opacity: (1 + _slide / _cancelAt).clamp(0, 1).toDouble(),
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 18),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(AppIcons.caretLeft,
+                          size: 16, color: scheme.onSurfaceVariant),
+                      Text('Vuốt để hủy',
+                          style: TextStyle(color: scheme.onSurfaceVariant)),
+                    ]),
+                  ),
+                ),
+              )
+            else
+              TextButton(
+                  onPressed: () => _stopRecording(send: false),
+                  child: const Text('Hủy')),
           ]);
     if (!isMobile) {
       return Material(
@@ -322,7 +416,7 @@ class _ComposerState extends State<Composer> {
           ?reply,
           if (recording != null)
             SizedBox(
-                height: 50,
+                height: tg.composer,
                 child: Row(
                     children: [Expanded(child: recording), _action(scheme)]))
           else
@@ -354,13 +448,16 @@ class _ComposerState extends State<Composer> {
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Expanded(
             child: Pill(
-              radius: 25,
+              radius: 22,
+              height: tg.composer,
               child: Column(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     ?reply,
-                    recording ??
+                    if (recording != null)
+                      SizedBox(height: tg.composer, child: recording)
+                    else
                         Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
@@ -394,9 +491,10 @@ class _ComposerState extends State<Composer> {
 
   Widget _icon(IconData icon, String tooltip, VoidCallback onPressed) =>
       SizedBox(
-        height: 48,
+        height: tg.composer,
         child: IconButton(
             tooltip: tooltip,
+            padding: EdgeInsets.zero,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
             onPressed: onPressed,
             icon: Icon(icon)),
@@ -407,10 +505,11 @@ class _ComposerState extends State<Composer> {
         valueListenable: _input,
         builder: (context, value, _) {
           final recording = _recorder != null;
-          final send = recording || value.text.trim().isNotEmpty;
+          final typed = value.text.trim().isNotEmpty;
+          final send = recording && !_holding || !recording && typed;
           final tooltip = recording
               ? 'Gửi ghi âm'
-              : send
+              : typed
                   ? 'Gửi'
                   : 'Ghi âm';
           final icon = AnimatedSwitcher(
@@ -422,26 +521,105 @@ class _ComposerState extends State<Composer> {
                   key: ValueKey(send)));
           final onPressed = recording
               ? () => _stopRecording(send: true)
-              : send
+              : typed
                   ? _send
-                  : _startRecording;
-          return SizedBox(
-            height: isMobile ? 50 : 48,
-            width: isMobile ? 50 : null,
-            child: isMobile
-                ? IconButton.filled(
-                    tooltip: tooltip,
-                    style: IconButton.styleFrom(
-                        backgroundColor: scheme.primary,
-                        disabledBackgroundColor: scheme.surface),
-                    onPressed: onPressed,
-                    icon: icon)
-                : IconButton(
-                    tooltip: tooltip,
-                    color: send ? scheme.primary : scheme.onSurfaceVariant,
-                    onPressed: onPressed,
-                    icon: icon),
+                  : isMobile
+                      ? _holdHint
+                      : _startRecording;
+          if (!isMobile) {
+            return SizedBox(
+              height: tg.composer,
+              child: IconButton(
+                  tooltip: tooltip,
+                  color: send ? scheme.primary : scheme.onSurfaceVariant,
+                  onPressed: onPressed,
+                  icon: icon),
+            );
+          }
+          final button = SizedBox.square(
+            dimension: tg.composer,
+            child: AnimatedScale(
+              scale: recording && _holding ? 1.5 : 1,
+              duration: const Duration(milliseconds: 150),
+              child: IconButton.filled(
+                  tooltip: tooltip,
+                  padding: EdgeInsets.zero,
+                  style: IconButton.styleFrom(
+                      backgroundColor: scheme.primary,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                  onPressed: onPressed,
+                  icon: icon),
+            ),
           );
+          final colors = Theme.of(context).colorScheme;
+          return Stack(clipBehavior: Clip.none, children: [
+            if (_hint != null)
+              Positioned(
+                bottom: tg.composer + 10,
+                right: 0,
+                child: IgnorePointer(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: colors.inverseSurface,
+                          borderRadius: BorderRadius.circular(8)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        child: Text('Giữ nút micro để ghi âm, thả ra để gửi',
+                            style: TextStyle(
+                                fontSize: 14, color: colors.onInverseSurface)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (recording && _holding)
+              Positioned(
+                bottom: 74,
+                left: 2,
+                right: 2,
+                child: Pill(
+                  radius: 20,
+                  height: 56,
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: const [
+                        Icon(AppIcons.lockSimple, size: 20),
+                        RotatedBox(
+                            quarterTurns: 2,
+                            child: Icon(AppIcons.caretDown, size: 14)),
+                      ]),
+                ),
+              ),
+            // Trình đọc màn hình không giữ và kéo được: bấm là ghi và khóa luôn.
+            Semantics(
+              onTap: recording || typed
+                  ? null
+                  : () {
+                      _locked = true;
+                      _startRecording();
+                    },
+              child: RawGestureDetector(
+                key: const ValueKey('giữ để ghi'),
+                gestures: {
+                  if (!typed && !_locked)
+                    LongPressGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                                LongPressGestureRecognizer>(
+                            () => LongPressGestureRecognizer(
+                                duration: const Duration(milliseconds: 150)),
+                            (r) => r
+                              ..onLongPressStart = _holdStart
+                              ..onLongPressMoveUpdate = _holdMove
+                              ..onLongPressEnd = ((_) => _holdEnd())
+                              ..onLongPressCancel = _holdLost),
+                },
+                child: button,
+              ),
+            ),
+          ]);
         },
       );
 
@@ -453,13 +631,13 @@ class _ComposerState extends State<Composer> {
         onTap: () {
           if (_showEmoji) setState(() => _showEmoji = false);
         },
-        style: TextStyle(fontSize: isMobile ? 17 : 14.5),
+        style: TextStyle(fontSize: tg.composerText),
         decoration: InputDecoration(
             hintText: isMobile ? 'Tin nhắn' : 'Viết tin nhắn…',
             hintStyle: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant),
             isDense: true,
-            contentPadding: const EdgeInsets.symmetric(vertical: 14),
+            contentPadding: EdgeInsets.symmetric(vertical: isMobile ? 10 : 13),
             border: InputBorder.none),
         contextMenuBuilder: (context, state) {
           ContextMenuButtonItem format(String label, String mark) =>

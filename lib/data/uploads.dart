@@ -79,6 +79,33 @@ abstract interface class Outbox {
   Future<UploadSource?> reopen(Map<String, Object?> file);
 }
 
+/// File chờ gửi đã bị xóa hoặc sửa trước khi kịp gửi.
+class FileGone implements Exception {
+  const FileGone();
+  @override
+  String toString() => 'Tệp không còn trên máy hoặc đã bị đổi';
+}
+
+/// Giữ chỗ cho file không mở lại được, để còn thấy tên và chú thích của nó.
+/// Lúc gửi sẽ tìm lại một lần nữa.
+class _LostSource extends UploadSource {
+  _LostSource(this._saved, this._outbox)
+      : super(
+            name: _saved['name'] as String? ?? 'Tệp',
+            size: _saved['size'] as int? ?? 0,
+            mimeType: _saved['mime'] as String? ?? 'application/octet-stream',
+            kind: ItemKind.values.asNameMap()[_saved['kind']],
+            open: () => Stream.error(const FileGone()));
+  final Map<String, Object?> _saved;
+  final Outbox _outbox;
+
+  @override
+  Map<String, Object?> toJson() => _saved;
+
+  Future<UploadSource> find() async =>
+      await _outbox.reopen(_saved) ?? (throw const FileGone());
+}
+
 /// Hàng đợi chung cho cả app, nên chuyển kênh không làm đứt việc gửi.
 /// Ghi chú và file đi hai hàng riêng: file lớn không chặn ghi chú.
 class Uploads extends ChangeNotifier {
@@ -103,6 +130,9 @@ class Uploads extends ChangeNotifier {
   final _busy = <bool>{};
   final _paused = <bool, Completer<void>>{};
   bool _disposed = false;
+
+  /// Đã lưu từ lần trước nhưng chưa mở lại xong: lần lưu kế tiếp vẫn phải có.
+  List<Map<String, Object?>> _unrestored = const [];
 
   List<UploadTask> forChannel(String id) =>
       _tasks.where((t) => t.channelId == id).toList();
@@ -147,31 +177,43 @@ class Uploads extends ChangeNotifier {
   }
 
   Future<void> _restore() async {
-    final saved = outbox?.load() ?? const [];
-    if (saved.isEmpty) return;
+    final box = outbox;
+    if (box == null) return;
+    _unrestored = box.load();
+    if (_unrestored.isEmpty) return;
     final tasks = <UploadTask>[];
-    for (final t in saved) {
-      final file = t['file'] as Map<String, Object?>?;
-      final source = file == null ? null : await outbox!.reopen(file);
-      if (file != null && source == null) continue;
-      tasks.add(UploadTask._(t['id']! as String, t['channel']! as String,
-          source: source,
-          text: t['text']! as String,
-          replyTo: t['reply'] as String?,
-          albumId: t['album'] as String?,
-          createdAt: DateTime.fromMillisecondsSinceEpoch(t['at']! as int),
-          tried: true));
+    for (final saved in _unrestored) {
+      try {
+        tasks.add(await _reopen(saved, box));
+      } catch (e) {
+        debugPrint('Bỏ qua một mục hỏng trong hàng chờ gửi: $e');
+      }
     }
     if (_disposed) return;
+    _unrestored = const [];
     _tasks.insertAll(0, tasks);
     _changed();
     _run(true);
     _run(false);
   }
 
+  static Future<UploadTask> _reopen(
+      Map<String, Object?> saved, Outbox box) async {
+    final file = saved['file'] as Map<String, Object?>?;
+    return UploadTask._(saved['id']! as String, saved['channel']! as String,
+        source: file == null
+            ? null
+            : await box.reopen(file) ?? _LostSource(file, box),
+        text: saved['text']! as String,
+        replyTo: saved['reply'] as String?,
+        albumId: saved['album'] as String?,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(saved['at']! as int),
+        tried: true);
+  }
+
   void _changed() {
     if (_disposed) return;
-    outbox?.save([for (final t in _tasks) ?t.toJson()]);
+    outbox?.save([..._unrestored, for (final t in _tasks) ?t.toJson()]);
     notifyListeners();
   }
 
@@ -210,6 +252,8 @@ class Uploads extends ChangeNotifier {
     task.cancelled = true;
     _tasks.remove(task);
     if (!task._running) _discard(task);
+    // Đang nghỉ chờ mạng: gọi dậy để tin sau khỏi chờ theo.
+    if (task.waiting) _wakeLane(task.source == null);
     _changed();
   }
 
@@ -227,7 +271,8 @@ class Uploads extends ChangeNotifier {
     final late = DateTime.now().difference(task.createdAt) >
         const Duration(seconds: 20);
     task.tried = true;
-    final source = task.source;
+    var source = task.source;
+    if (source is _LostSource) source = await source.find();
     return source == null
         ? _store.addNote(task.channelId, task.text,
             replyTo: task.replyTo,
@@ -300,6 +345,7 @@ class Uploads extends ChangeNotifier {
     await pause.future;
     timer.cancel();
     task.waiting = false;
+    if (task.cancelled) return _discard(task);
     if (!_disposed) _changed();
   }
 

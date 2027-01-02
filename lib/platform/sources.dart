@@ -72,6 +72,7 @@ Future<UploadSource?> reopenSource(Map<String, Object?> saved) async {
       final int ms => Duration(milliseconds: ms),
       _ => null,
     },
+    waveform: saved['wave'] as String?,
     open: () => readInChunks(file),
     path: file.path,
     temporary: saved['temp'] == true,

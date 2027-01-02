@@ -316,6 +316,7 @@ void main() {
 
     // Chạm mở menu, nhấn giữ vào chế độ chọn, như Telegram Android.
     await tester.tap(note);
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sửa'));
     await tester.pumpAndSettle();

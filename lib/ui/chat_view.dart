@@ -20,6 +20,7 @@ import 'item_actions.dart';
 import 'item_bubble.dart';
 import 'channel_info.dart';
 import 'telegram_theme.dart';
+import 'tg_metrics.dart';
 import 'tg_widgets.dart';
 
 /// Gom các mục liền nhau cùng album; trong nhóm cũ trước, giữa các nhóm mới trước.
@@ -88,6 +89,15 @@ class ChatViewState extends State<ChatView> {
   final _scroll = ItemScrollController();
   final _positions = ItemPositionsListener.create();
   final _showDown = ValueNotifier(false);
+
+  /// Ngày của tin trên cùng, chỉ hiện trong lúc cuộn.
+  final _floatingDay = ValueNotifier<String?>(null);
+  Timer? _dayTimer;
+
+  /// Những gì đang vẽ, để đổi vị trí cuộn ra đúng tin.
+  List<List<Item>> _shown = const [];
+  int _shownTasks = 0;
+  double _covered = 0, _viewHeight = 0;
   late final StreamSubscription<Item> _uploadedSub;
   Timer? _poll;
   StreamSubscription<Set<String>>? _live;
@@ -152,6 +162,8 @@ class ChatViewState extends State<ChatView> {
     _results?.dispose();
     _search.dispose();
     _showDown.dispose();
+    _dayTimer?.cancel();
+    _floatingDay.dispose();
     super.dispose();
   }
 
@@ -206,11 +218,49 @@ class ChatViewState extends State<ChatView> {
     final last = indexes.reduce((a, b) => a > b ? a : b);
     final first = indexes.reduce((a, b) => a < b ? a : b);
     _showDown.value = first > 2;
+    // Nhảy xa: vị trí mới chỉ có sau khi danh sách dàn xong.
+    if (_dayTimer?.isActive ?? false) _updateDay();
     final total =
         _tasks.length + groupAlbums(_feed.items).length;
     if (last >= total - 5 && _feed.hasMore && _feed.error == null) {
       _feed.loadMore();
     }
+  }
+
+  /// Cuộn tới đâu thì báo ngày ở đó, ngừng cuộn một lúc thì ẩn.
+  bool _showDay(ScrollNotification scroll) {
+    if (scroll is! ScrollUpdateNotification || scroll.depth != 0) return false;
+    _viewHeight = scroll.metrics.viewportDimension;
+    _dayTimer?.cancel();
+    _dayTimer = Timer(
+        const Duration(milliseconds: 1200), () => _floatingDay.value = null);
+    _updateDay();
+    return false;
+  }
+
+  void _updateDay() {
+    final height = _viewHeight;
+    if (height <= 0) return;
+    // Danh sách đảo ngược: mép tính từ dưới lên. Bỏ phần nằm sau thanh trên.
+    final limit = 1 - _covered / height;
+    ItemPosition? top;
+    for (final p in _positions.itemPositions.value) {
+      if (p.itemLeadingEdge < limit && (top == null || p.index > top.index)) {
+        top = p;
+      }
+    }
+    final i = top == null ? -1 : top.index - _shownTasks;
+    String? day;
+    if (i >= 0 && i < _shown.length) {
+      final at = _shown[i].first.createdAt;
+      final first = i == _shown.length - 1 ||
+          formatDay(_shown[i + 1].first.createdAt) != formatDay(at);
+      // Nhãn ngày của chính nhóm này đang nằm ngay đó thì khỏi hiện hai lần.
+      if (!(first && top!.itemTrailingEdge <= limit + 12 / height)) {
+        day = formatDayLong(at);
+      }
+    }
+    _floatingDay.value = day;
   }
 
   List<UploadTask> get _tasks =>
@@ -346,7 +396,7 @@ class ChatViewState extends State<ChatView> {
 
   Future<void> _cancelUpload(UploadTask task) async {
     widget.uploads.cancel(task);
-    if (task.source != null) return;
+    if (task.text.isEmpty || task.source != null && task.error == null) return;
     await Clipboard.setData(ClipboardData(text: task.text));
     if (mounted) showMessage(context, 'Đã hủy, nội dung đã được sao chép');
   }
@@ -492,6 +542,14 @@ class ChatViewState extends State<ChatView> {
     );
   }
 
+  /// Đáy màn hình dành cho thao tác vuốt của hệ thống, kể cả khi máy ẩn thanh
+  /// gợi ý. Nút micro nằm trong đó thì kéo để hủy hay khóa sẽ bị cướp mất.
+  double get _gestureZone {
+    if (!isMobile || View.of(context).viewInsets.bottom > 0) return 0;
+    final zone = MediaQuery.systemGestureInsetsOf(context).bottom;
+    return zone > 6 ? zone - 6 : 0;
+  }
+
   Widget _chat(ColorScheme scheme) {
     final selecting = _selected.isNotEmpty;
     final bar = selecting
@@ -524,6 +582,7 @@ class ChatViewState extends State<ChatView> {
         child: Stack(children: [
           SafeArea(
             top: false,
+            minimum: EdgeInsets.only(bottom: _gestureZone),
             child: Column(children: [
               Expanded(
                 child: isMobile && _results == null
@@ -971,15 +1030,20 @@ class ChatViewState extends State<ChatView> {
           return LayoutBuilder(builder: (context, box) {
           final maxWidth = bubbleWidth(box.maxWidth);
           // Cửa sổ rộng: mọi tin nằm bên trái, như Telegram Desktop.
-          final left = !isMobile && box.maxWidth >= 720;
+          final left = !isMobile && box.maxWidth >= 880;
           final overlap = isMobile
               ? MediaQuery.paddingOf(context).top +
                   62 +
                   (_pinned.isEmpty ? 0 : 54) +
                   (_knownTags.isEmpty ? 0 : 44)
               : 0.0;
+          _shown = groups;
+          _shownTasks = tasks.length;
+          _covered = overlap;
           return Stack(children: [
-            ScrollablePositionedList.builder(
+            NotificationListener<ScrollNotification>(
+              onNotification: _showDay,
+              child: ScrollablePositionedList.builder(
               itemScrollController: _scroll,
               itemPositionsListener: _positions,
               reverse: true,
@@ -999,6 +1063,25 @@ class ChatViewState extends State<ChatView> {
                 return i >= groups.length ? _older()
                     : _row(groups, i, left: left, maxWidth: maxWidth);
               },
+            )),
+            Positioned(
+              top: overlap + 7,
+              left: 0,
+              right: left ? null : 0,
+              width: left ? maxWidth + 16 : null,
+              child: IgnorePointer(
+                child: ValueListenableBuilder(
+                  valueListenable: _floatingDay,
+                  builder: (_, day, _) => AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 150),
+                    child: day == null
+                        ? const SizedBox.shrink()
+                        : Center(
+                            key: const ValueKey('ngày nổi'),
+                            child: ServicePill(day)),
+                  ),
+                ),
+              ),
             ),
             Positioned(
               right: 16,
@@ -1023,11 +1106,12 @@ class ChatViewState extends State<ChatView> {
         },
       );
 
-  /// Hai tin liền nhau, cùng người gửi, cách nhau dưới 15 phút thì dính nhau.
+  /// Hai tin liền nhau, cùng người gửi, gần giờ nhau thì dính nhau.
   bool _joined(List<Item> older, List<Item> newer) =>
       older.first.sender == newer.first.sender &&
       formatDay(older.first.createdAt) == formatDay(newer.first.createdAt) &&
-      newer.first.createdAt.difference(older.last.createdAt).inMinutes < 15;
+      newer.first.createdAt.difference(older.last.createdAt).inMinutes <
+          tg.joinMinutes;
 
   Widget _row(List<List<Item>> groups, int i,
       {required bool left, required double maxWidth}) {

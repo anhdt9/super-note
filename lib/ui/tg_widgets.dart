@@ -1,5 +1,10 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'app_icons.dart';
+import 'tg_metrics.dart';
 
 /// Android và iPhone dùng kiểu thanh nổi; máy tính và web dùng kiểu nhiều cột.
 bool get isMobile =>
@@ -8,14 +13,20 @@ bool get isMobile =>
 
 /// Khối nổi bo tròn của Telegram trên điện thoại.
 class Pill extends StatelessWidget {
-  const Pill({super.key, required this.child, this.onTap, this.radius = 26});
+  const Pill({super.key, required this.child, this.onTap, this.radius = 26, this.height = 48});
   final Widget child;
   final VoidCallback? onTap;
-  final double radius;
+  final double radius, height;
 
   @override
   Widget build(BuildContext context) => Material(
-        color: Theme.of(context).colorScheme.surface.withValues(alpha: .95),
+        // Nền tối không thấy bóng đổ, nên thanh nổi sáng hơn nền một chút.
+        color: Color.alphaBlend(
+                Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white.withValues(alpha: .05)
+                    : Colors.transparent,
+                Theme.of(context).colorScheme.surface)
+            .withValues(alpha: .95),
         elevation: 1,
         shadowColor: Colors.black38,
         borderRadius: BorderRadius.circular(radius),
@@ -23,7 +34,7 @@ class Pill extends StatelessWidget {
         child: InkWell(
             onTap: onTap,
             child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
+                constraints: BoxConstraints(minHeight: height),
                 child: child)),
       );
 }
@@ -75,7 +86,7 @@ Future<String?> showTgMenu(
                     color: scheme.surface,
                     elevation: 6,
                     shadowColor: Colors.black45,
-                    borderRadius: BorderRadius.circular(isMobile ? 18 : 10),
+                    borderRadius: BorderRadius.circular(tg.menuCorner),
                     clipBehavior: Clip.antiAlias,
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -89,8 +100,7 @@ Future<String?> showTgMenu(
                                 onTap: () => Navigator.pop(context, e.value),
                                 child: Container(
                                   constraints: BoxConstraints(
-                                      minWidth: 190,
-                                      minHeight: isMobile ? 46 : 36),
+                                      minWidth: 190, minHeight: tg.menuRow),
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 16),
                                   child: Row(children: [
@@ -103,7 +113,7 @@ Future<String?> showTgMenu(
                                     Flexible(
                                       child: Text(e.label,
                                           style: TextStyle(
-                                              fontSize: isMobile ? 16 : 14,
+                                              fontSize: tg.menuText,
                                               color: e.danger
                                                   ? scheme.error
                                                   : null)),
@@ -216,4 +226,95 @@ class ActionCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Bỏ qua cú kéo bắt đầu sát mép trái: chỗ đó dành để vuốt quay lại.
+class _AwayFromEdge extends HorizontalDragGestureRecognizer {
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      event.position.dx > 24 && super.isPointerAllowed(event);
+}
+
+/// Kéo sang trái quá [_enough] rồi thả để trả lời, như Telegram.
+class SwipeToReply extends StatefulWidget {
+  const SwipeToReply({super.key, required this.child, required this.onReply});
+  final Widget child;
+  final VoidCallback onReply;
+
+  @override
+  State<SwipeToReply> createState() => _SwipeToReplyState();
+}
+
+class _SwipeToReplyState extends State<SwipeToReply>
+    with SingleTickerProviderStateMixin {
+  static const _enough = 50.0, _most = 78.0;
+  late final AnimationController _back;
+  double _moved = 0, _from = 0;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _back = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 180))
+      ..addListener(
+          () => setState(() => _moved = _from * (1 - _back.value)));
+  }
+
+  @override
+  void dispose() {
+    _back.dispose();
+    super.dispose();
+  }
+
+  void _drag(DragUpdateDetails d) {
+    final moved = (_moved - d.delta.dx).clamp(0, _most).toDouble();
+    final ready = moved >= _enough;
+    if (ready && !_ready) HapticFeedback.lightImpact();
+    setState(() {
+      _moved = moved;
+      _ready = ready;
+    });
+  }
+
+  void _release({required bool reply}) {
+    if (reply && _ready) widget.onReply();
+    _ready = false;
+    _from = _moved;
+    if (_from > 0) _back.forward(from: 0);
+  }
+
+  @override
+  Widget build(BuildContext context) => RawGestureDetector(
+        gestures: {
+          _AwayFromEdge: GestureRecognizerFactoryWithHandlers<_AwayFromEdge>(
+              _AwayFromEdge.new,
+              (r) => r
+                ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
+                ..onStart = ((_) => _back.stop())
+                ..onUpdate = _drag
+                ..onEnd = ((_) => _release(reply: true))
+                ..onCancel = (() => _release(reply: false))),
+        },
+        child: Stack(children: [
+          Transform.translate(
+              offset: Offset(-_moved, 0), child: widget.child),
+          if (_moved > 0)
+            Positioned(
+              right: 14,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Opacity(
+                  opacity: (_moved / _enough).clamp(0, 1),
+                  child: CircleAvatar(
+                      radius: _ready ? 17 : 15,
+                      backgroundColor: Colors.black38,
+                      foregroundColor: Colors.white,
+                      child: const Icon(AppIcons.arrowBendUpLeft, size: 20)),
+                ),
+              ),
+            ),
+        ]),
+      );
 }

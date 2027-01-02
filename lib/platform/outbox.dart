@@ -12,8 +12,10 @@ class DeviceOutbox implements Outbox {
   @override
   List<Map<String, Object?>> load() {
     try {
-      return (jsonDecode(Prefs.instance.outbox) as List)
-          .cast<Map<String, Object?>>();
+      final saved = jsonDecode(Prefs.instance.outbox);
+      return saved is List
+          ? saved.whereType<Map<String, Object?>>().toList()
+          : const [];
     } on FormatException {
       return const [];
     }

@@ -1,10 +1,14 @@
 import 'dart:math';
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../prefs.dart';
 import 'app_icons.dart';
+import 'tg_metrics.dart';
 import 'tg_widgets.dart';
 
 /// Màu theo Telegram mà ColorScheme không có chỗ chứa.
@@ -17,6 +21,9 @@ class TgColors extends ThemeExtension<TgColors> {
     required this.wallpaper,
     required this.pattern,
     required this.pill,
+    required this.strip,
+    required this.stripText,
+    required this.stripActive,
   });
 
   /// Bong bóng của mình và màu giờ, dấu tích trong đó.
@@ -30,6 +37,9 @@ class TgColors extends ThemeExtension<TgColors> {
 
   /// Nền của nhãn ngày nổi trên hình nền.
   final Color pill;
+
+  /// Dải thư mục bên trái trên máy tính, tối ở cả hai chế độ.
+  final Color strip, stripText, stripActive;
 
   static TgColors of(BuildContext context) =>
       Theme.of(context).extension<TgColors>()!;
@@ -62,7 +72,9 @@ ThemeData telegramTheme(Brightness brightness) {
   final index = Prefs.instance.accentIndex;
   final accent = Prefs.accents[index];
   Color mix(Color a, Color b, double t) => Color.lerp(a, b, t)!;
-  const night = Color(0xFF17212B);
+  final night =
+      isMobile ? const Color(0xFF1D2733) : const Color(0xFF17212B);
+  final ios = defaultTargetPlatform == TargetPlatform.iOS;
 
   final primary = dark ? mix(accent, Colors.white, .15) : accent;
   final surface = dark ? night : Colors.white;
@@ -73,8 +85,11 @@ ThemeData telegramTheme(Brightness brightness) {
   final darkBubble =
       index == 0 ? const Color(0xFF2B5278) : mix(accent, night, .5);
   final lightBubble = index == 0
-      ? const Color(0xFFEFFDDE)
+      ? ios
+          ? const Color(0xFFE1FFC7)
+          : const Color(0xFFEFFDDE)
       : mix(accent, Colors.white, .86);
+  // Màu lấy từ Telegram đang dùng thật trên điện thoại của chủ app.
   final bright = isMobile && index == 0;
   final colors = dark
       ? TgColors(
@@ -82,7 +97,8 @@ ThemeData telegramTheme(Brightness brightness) {
           meta: readable(
               bright ? const Color(0xFFD3DBFF) : const Color(0xFF8DB4DA),
               [bright ? const Color(0xFF4A63CC) : darkBubble]),
-          bubbleIn: const Color(0xFF182533),
+          bubbleIn:
+              isMobile ? const Color(0xFF232E3B) : const Color(0xFF182533),
           selected: darkBubble,
           wallpaper: const [
             Color(0xFF0E1621), Color(0xFF132030), //
@@ -90,6 +106,10 @@ ThemeData telegramTheme(Brightness brightness) {
           ],
           pattern: const Color(0x12FFFFFF),
           pill: const Color(0xCC1E2C3A),
+          strip: const Color(0xFF0E1621),
+          stripText:
+              readable(const Color(0xFF8393A3), const [Color(0xFF0E1621)]),
+          stripActive: readable(const Color(0xFF64BFFF), const [Color(0xFF0E1621)]),
         )
       : TgColors(
           bubble: lightBubble,
@@ -99,7 +119,7 @@ ThemeData telegramTheme(Brightness brightness) {
                   : mix(accent, Colors.black, .15),
               [lightBubble]),
           bubbleIn: Colors.white,
-          selected: index == 0 ? const Color(0xFF3390C9) : accent,
+          selected: index == 0 ? const Color(0xFF419FD9) : accent,
           wallpaper: index == 0
               ? const [
                   Color(0xFFDBDDBB), Color(0xFF88B884), //
@@ -111,6 +131,10 @@ ThemeData telegramTheme(Brightness brightness) {
                 ],
           pattern: const Color(0x181D4420),
           pill: const Color(0x73405A48),
+          strip: const Color(0xFF293A4C),
+          stripText:
+              readable(const Color(0xFF8393A3), const [Color(0xFF293A4C)]),
+          stripActive: readable(const Color(0xFF64BFFF), const [Color(0xFF293A4C)]),
         );
 
   final scheme = ColorScheme.fromSeed(seedColor: accent, brightness: brightness)
@@ -126,7 +150,14 @@ ThemeData telegramTheme(Brightness brightness) {
     surfaceContainerHighest: field,
     outlineVariant: dark ? const Color(0xFF101921) : const Color(0xFFE3E6E8),
   );
-  final base = ThemeData(colorScheme: scheme, extensions: [colors]);
+  final base = ThemeData(
+      colorScheme: scheme,
+      extensions: [colors],
+      // Telegram trượt màn hình từ phải sang, và vuốt từ mép trái để quay lại.
+      pageTransitionsTheme: PageTransitionsTheme(builders: {
+        for (final platform in TargetPlatform.values)
+          platform: const CupertinoPageTransitionsBuilder()
+      }));
   // Telegram không giãn chữ như Material.
   TextStyle? tight(TextStyle? style) => style?.copyWith(letterSpacing: 0);
   final wide = base.textTheme.apply(
@@ -382,7 +413,8 @@ class BubbleClipper extends CustomClipper<Path> {
 
   @override
   Path getClip(Size size) {
-    const big = Radius.circular(15), small = Radius.circular(5);
+    final big = Radius.circular(tg.corner);
+    final small = Radius.circular(tg.smallCorner);
     final right = size.width - tail, bottom = size.height;
     var path = Path()
       ..addRRect(RRect.fromLTRBAndCorners(0, 0, right, bottom,

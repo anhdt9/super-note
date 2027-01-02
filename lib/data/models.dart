@@ -143,6 +143,7 @@ class Item {
     this.pinned = false,
     this.tags = const {},
     this.duration,
+    this.waveform,
     this.hash,
     this.importId,
   });
@@ -170,6 +171,9 @@ class Item {
   /// Biểu cảm gắn lên mục, dùng như nhãn để lọc.
   final Set<String> tags;
   final Duration? duration;
+
+  /// Dạng sóng của tin thoại; null nếu không ghi trong app này.
+  final String? waveform;
 
   /// Mã băm nội dung, đổi khi file bị sửa; null nếu không biết.
   final String? hash;
@@ -206,6 +210,7 @@ class Item {
       pinned: pinned,
       tags: tags,
       duration: duration,
+      waveform: waveform,
       hash: hash,
       importId: importId);
 
@@ -215,7 +220,7 @@ class Item {
       text == o.text &&
       (!kind.isText || hash == null || o.hash == null || hash == o.hash);
 
-  /// Không so địa chỉ ảnh thu nhỏ vì Google đổi nó sau mỗi lần hỏi.
+  /// Google đổi địa chỉ ảnh thu nhỏ sau mỗi lần hỏi, nên chỉ so có hay chưa.
   bool sameAs(Item o) =>
       identical(this, o) ||
       id == o.id &&
@@ -227,11 +232,13 @@ class Item {
           mimeType == o.mimeType &&
           size == o.size &&
           truncated == o.truncated &&
+          (thumbnailUrl == null) == (o.thumbnailUrl == null) &&
           aspectRatio == o.aspectRatio &&
           replyTo == o.replyTo &&
           albumId == o.albumId &&
           pinned == o.pinned &&
           duration == o.duration &&
+          waveform == o.waveform &&
           hash == o.hash &&
           importId == o.importId &&
           _sets.equals(tags, o.tags);
@@ -253,6 +260,7 @@ class Item {
         if (pinned) 'pinned': true,
         if (tags.isNotEmpty) 'tags': tags.toList(),
         'ms': ?duration?.inMilliseconds,
+        'wave': ?waveform,
         'hash': ?hash,
         'import': ?importId,
       };
@@ -276,6 +284,7 @@ class Item {
         final int ms => Duration(milliseconds: ms),
         _ => null,
       },
+      waveform: j['wave'] as String?,
       hash: j['hash'] as String?,
       importId: j['import'] as String?);
 }

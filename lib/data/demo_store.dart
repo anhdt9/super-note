@@ -88,6 +88,7 @@ class DemoStore implements NoteStore {
       String? replyTo,
       String? albumId,
       Duration? duration,
+      String? waveform,
       String? importId,
       bool pinned = false}) {
     final id = 'i${_next++}';
@@ -104,6 +105,7 @@ class DemoStore implements NoteStore {
       replyTo: replyTo,
       albumId: albumId,
       duration: duration,
+      waveform: waveform,
       importId: importId,
       pinned: pinned,
     );
@@ -130,6 +132,7 @@ class DemoStore implements NoteStore {
         replyTo: replyTo == null ? item.replyTo : replyTo(),
         albumId: item.albumId,
         duration: item.duration,
+        waveform: item.waveform,
         importId: item.importId,
         pinned: pinned ?? item.pinned,
         tags: tags ?? item.tags,
@@ -231,6 +234,7 @@ class DemoStore implements NoteStore {
         replyTo: replyTo,
         albumId: albumId,
         duration: source.duration,
+        waveform: source.waveform,
         at: createdAt,
         importId: importId,
         pinned: pinned);
@@ -265,7 +269,8 @@ class DemoStore implements NoteStore {
   @override
   Future<Item> copyTo(Item item, String channelId, {String? albumId}) async =>
       _put(channelId, item.name, _content[item.id]!, item.mimeType, item.text,
-          kind: item.kind, albumId: albumId, duration: item.duration);
+          kind: item.kind, albumId: albumId, duration: item.duration,
+          waveform: item.waveform);
 
   @override
   Future<({String url, Map<String, String> headers})?> streamSource(

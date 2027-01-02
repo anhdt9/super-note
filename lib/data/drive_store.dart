@@ -35,6 +35,7 @@ class DriveStore implements SyncSource {
   static const _reply = 'replyTo';
   static const _album = 'album';
   static const _duration = 'duration';
+  static const _wave = 'wave';
   static const _import = 'importId';
   static const _topics = 'topics';
 
@@ -277,6 +278,7 @@ class DriveStore implements SyncSource {
       importId: f.properties?[_import],
       pinned: f.properties?[_pinned] == '1',
       tags: _withPrefix(f.properties, _tagPrefix),
+      waveform: f.properties?[_wave],
       duration: switch (int.tryParse(f.properties?[_duration] ?? '')) {
         final ms? => Duration(milliseconds: ms),
         null => null,
@@ -355,6 +357,7 @@ class DriveStore implements SyncSource {
           if (pinned) _pinned: '1',
           if (source.duration != null)
             _duration: '${source.duration!.inMilliseconds}',
+          _wave: ?source.waveform,
         },
       ),
       uploadMedia: drive.Media(
@@ -427,6 +430,7 @@ class DriveStore implements SyncSource {
           _album: ?albumId,
           if (item.duration != null)
             _duration: '${item.duration!.inMilliseconds}',
+          _wave: ?item.waveform,
         },
       ),
       item.id,

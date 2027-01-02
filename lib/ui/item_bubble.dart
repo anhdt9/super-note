@@ -1,17 +1,21 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/models.dart';
 import '../data/note_store.dart';
 import '../data/uploads.dart';
+import '../data/waveform.dart';
 import '../platform/audio_player.dart';
 import '../platform/file_actions.dart';
+import 'album_layout.dart';
 import 'app_icons.dart';
 import 'dialogs.dart';
 import 'formatted_text.dart';
 import 'telegram_theme.dart';
+import 'tg_metrics.dart';
 import 'tg_widgets.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
@@ -56,7 +60,9 @@ const _single = (left: false, joinTop: false, joinBottom: false);
 
 /// Bề rộng tối đa của một tin.
 double bubbleWidth(double available) =>
-    (available * (available < 600 ? .84 : .7)).clamp(200, 440).toDouble();
+    (available * (available < 600 ? .84 : .7))
+        .clamp(200, tg.bubbleMax)
+        .toDouble();
 
 class _BubbleFrame extends StatelessWidget {
   const _BubbleFrame(
@@ -285,23 +291,48 @@ class ItemBubble extends StatelessWidget {
   final double maxWidth;
   final BubbleShape shape;
 
-  /// Như Telegram: điện thoại chạm mở menu, giữ để chọn; máy tính bấm chuột
-  /// phải mở menu, bấm đúp để trả lời.
-  Widget _interactive(Item item, Widget child, {VoidCallback? onTap, bool childHandles = false}) =>
-      GestureDetector(
+  /// Cảm xúc thả bằng cách chạm đúp.
+  static const quickReaction = '❤️';
+
+  /// Như Telegram: Android chạm mở menu, giữ để chọn; iPhone giữ mở menu; cả
+  /// hai chạm đúp để thả tim. Máy tính bấm chuột phải mở menu, bấm đúp để trả
+  /// lời.
+  Widget _interactive(Item item, Widget child,
+      {VoidCallback? onTap, bool childHandles = false}) {
+    final plain = !selecting && onTap == null;
+    void hold(Offset at) {
+      HapticFeedback.mediumImpact();
+      tg.holdForMenu ? on.menu(item, at) : on.toggleSelect(item);
+    }
+
+    final content =
+        IgnorePointer(ignoring: selecting && !childHandles, child: child);
+    void Function(TapUpDetails)? secondary() =>
+        selecting ? null : (d) => on.menu(item, d.globalPosition);
+    void Function(LongPressStartDetails)? press() =>
+        selecting ? null : (d) => hold(d.globalPosition);
+    if (!plain) {
+      return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: selecting ? () => on.toggleSelect(item) : onTap,
-        onTapUp: !selecting && onTap == null && isMobile
-            ? (d) => on.menu(item, d.globalPosition)
-            : null,
-        onDoubleTap: !selecting && onTap == null && !isMobile
-            ? () => on.reply(item)
-            : null,
-        onSecondaryTapUp:
-            selecting ? null : (d) => on.menu(item, d.globalPosition),
-        onLongPress: selecting ? null : () => on.toggleSelect(item),
-        child: IgnorePointer(ignoring: selecting && !childHandles, child: child),
+        onSecondaryTapUp: secondary(),
+        onLongPressStart: press(),
+        child: content,
       );
+    }
+    return _Taps(
+      onTap: isMobile && !tg.holdForMenu ? (at) => on.menu(item, at) : null,
+      onDouble: isMobile
+          ? () {
+              HapticFeedback.lightImpact();
+              on.toggleTag(item, quickReaction);
+            }
+          : () => on.reply(item),
+      onSecondary: secondary(),
+      onLongPress: press(),
+      child: content,
+    );
+  }
 
   Widget _tile(Item item) => _interactive(
         item,
@@ -347,18 +378,24 @@ class ItemBubble extends StatelessWidget {
     // Có cảm xúc: giờ nằm cùng hàng với chúng, không nằm trong chữ.
     final inlineMeta = tags.isEmpty ? meta(metaColor) : null;
     final overlay = visual && caption.isEmpty && tags.isEmpty;
+    // Tệp và tin thoại không có chú thích: giờ nằm cùng hàng với dung lượng.
+    final beside = !visual && !head.kind.isText && caption.isEmpty;
+    final wide = head.kind.isText &&
+        (replyTo != null || showSender || tags.isNotEmpty);
 
     double? width;
     Widget? media;
     if (album) {
       width = maxWidth;
-      final columns = group.length == 2 || group.length == 4 ? 2 : 3;
-      const gap = 2.0;
-      final side = (width - gap * (columns - 1)) / columns - .01;
-      media = Wrap(spacing: gap, runSpacing: gap, children: [
-        for (final item in group)
-          SizedBox.square(dimension: side, child: _tile(item)),
-      ]);
+      final places = albumLayout(
+          [for (final i in group) i.aspectRatio ?? 1], maxWidth);
+      media = SizedBox(
+        height: places.map((r) => r.bottom).reduce(max),
+        child: Stack(children: [
+          for (final (i, item) in group.indexed)
+            Positioned.fromRect(rect: places[i], child: _tile(item)),
+        ]),
+      );
     } else if (visual) {
       final ratio = (head.aspectRatio ?? 4 / 3).clamp(.6, 2.2);
       width = (420 * ratio).clamp(180, maxWidth).toDouble();
@@ -383,10 +420,13 @@ class ItemBubble extends StatelessWidget {
         if (replyTo != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 7, 8, 0),
-            child: _Quote(
-                id: replyTo,
-                resolve: on.resolve,
-                onTap: () => on.jumpTo(replyTo)),
+            child: SizedBox(
+              width: double.infinity,
+              child: _Quote(
+                  id: replyTo,
+                  resolve: on.resolve,
+                  onTap: () => on.jumpTo(replyTo)),
+            ),
           ),
         if (media != null) ...[
           if (showSender || replyTo != null) const SizedBox(height: 6),
@@ -407,18 +447,24 @@ class ItemBubble extends StatelessWidget {
               ),
           ]),
         ] else if (head.kind.isSound)
-          _SoundRow(item: head, onOpen: () => on.open(head))
+          _SoundRow(
+              item: head,
+              color: metaColor,
+              meta: beside ? inlineMeta : null,
+              onOpen: () => on.open(head))
         else if (!head.kind.isText)
-          _FileRow(item: head),
+          _FileRow(
+              item: head, color: metaColor, meta: beside ? inlineMeta : null),
         if (caption.isNotEmpty)
           Padding(
             padding: EdgeInsets.fromLTRB(
                 11, showSender && media == null ? 1 : 6, 9, 5),
             child: SizedBox(
-              // Ghi chú ôm sát chữ; chú thích trải hết khung.
-              width: head.kind.isText ? null : double.infinity,
+              // Ghi chú ôm sát chữ; chú thích trải hết khung. Có trích dẫn thì
+              // cũng trải hết, để giờ luôn nằm ở góc phải dưới.
+              width: head.kind.isText && !wide ? null : double.infinity,
               child: DefaultTextStyle.merge(
-                style: TextStyle(fontSize: isMobile ? 16 : 14.5, height: 1.3),
+                style: TextStyle(fontSize: tg.message, height: 1.3),
                 child: FormattedText(
                   captioned.truncated
                       ? '$caption…\n\n(Bấm để xem toàn bộ)'
@@ -432,7 +478,7 @@ class ItemBubble extends StatelessWidget {
               ),
             ),
           )
-        else if (!overlay && inlineMeta != null)
+        else if (!overlay && !beside && inlineMeta != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(11, 0, 9, 5),
             child: Align(
@@ -443,28 +489,28 @@ class ItemBubble extends StatelessWidget {
         if (tags.isNotEmpty)
           Padding(
             padding: EdgeInsets.fromLTRB(9, caption.isEmpty ? 6 : 0, 9, 6),
-            child: Wrap(
-              spacing: 5,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                for (final tag in tags)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => on.toggleTag(
-                        group.firstWhere((i) => i.tags.contains(tag)), tag),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 2),
-                      decoration: BoxDecoration(
-                          color: metaColor.withValues(alpha: .22),
-                          borderRadius: BorderRadius.circular(14)),
-                      child: Text(tag, style: const TextStyle(fontSize: 16)),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(
+                child: Wrap(spacing: 5, runSpacing: 4, children: [
+                  for (final tag in tags)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => on.toggleTag(
+                          group.firstWhere((i) => i.tags.contains(tag)), tag),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: metaColor.withValues(alpha: .22),
+                            borderRadius: BorderRadius.circular(14)),
+                        child: Text(tag, style: const TextStyle(fontSize: 16)),
+                      ),
                     ),
-                  ),
-                meta(metaColor),
-              ],
-            ),
+                ]),
+              ),
+              const SizedBox(width: 8),
+              meta(metaColor),
+            ]),
           ),
       ],
     );
@@ -472,8 +518,11 @@ class ItemBubble extends StatelessWidget {
     final framed = ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxWidth),
       child: SizedBox(
-          width: width ?? (head.kind.isText ? null : maxWidth.clamp(0, 330)),
-          child: body),
+          width: width ??
+              (head.kind.isText
+                  ? null
+                  : maxWidth.clamp(0, head.kind == ItemKind.voice ? 280 : 330)),
+          child: wide ? IntrinsicWidth(child: body) : body),
     );
     final bubble = _BubbleFrame(
       shape: shape,
@@ -502,38 +551,72 @@ class ItemBubble extends StatelessWidget {
           : bubble,
     );
     if (selecting || !isMobile) return row;
-    // Vuốt sang trái để trả lời.
-    return Dismissible(
-      key: ValueKey('swipe-${head.id}'),
-      direction: DismissDirection.endToStart,
-      dismissThresholds: const {DismissDirection.endToStart: .2},
-      confirmDismiss: (_) async {
-        on.reply(head);
-        return false;
-      },
-      background: const Align(
-        alignment: Alignment.centerRight,
-        child: Padding(
-          padding: EdgeInsets.only(right: 20),
-          child: CircleAvatar(
-              radius: 16,
-              backgroundColor: Colors.black38,
-              foregroundColor: Colors.white,
-              child: Icon(AppIcons.arrowBendUpLeft, size: 20)),
-        ),
-      ),
-      child: row,
-    );
+    return SwipeToReply(
+        key: ValueKey('swipe-${head.id}'),
+        onReply: () => on.reply(head),
+        child: row);
   }
 }
 
+/// Phân biệt chạm một lần với chạm đúp. Không dùng onDoubleTap của Flutter vì
+/// nó bắt cả nút và link bên trong phải chờ theo.
+class _Taps extends StatefulWidget {
+  const _Taps(
+      {required this.child,
+      required this.onTap,
+      required this.onDouble,
+      required this.onSecondary,
+      required this.onLongPress});
+  final Widget child;
+  final void Function(Offset)? onTap;
+  final VoidCallback onDouble;
+  final void Function(TapUpDetails)? onSecondary;
+  final void Function(LongPressStartDetails)? onLongPress;
+
+  @override
+  State<_Taps> createState() => _TapsState();
+}
+
+class _TapsState extends State<_Taps> {
+  Timer? _waiting;
+  Offset _first = Offset.zero;
+
+  @override
+  void dispose() {
+    _waiting?.cancel();
+    super.dispose();
+  }
+
+  void _tap(TapUpDetails d) {
+    final at = d.globalPosition;
+    final again =
+        (_waiting?.isActive ?? false) && (at - _first).distance < 60;
+    _waiting?.cancel();
+    if (again) return widget.onDouble();
+    _first = at;
+    _waiting = Timer(
+        const Duration(milliseconds: 250), () => widget.onTap?.call(at));
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: _tap,
+        onSecondaryTapUp: widget.onSecondary,
+        onLongPressStart: widget.onLongPress,
+        child: widget.child,
+      );
+}
+
 class _FileRow extends StatelessWidget {
-  const _FileRow({required this.item});
+  const _FileRow({required this.item, required this.color, this.meta});
   final Item item;
+  final Color color;
+  final Widget? meta;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(10, 9, 12, 2),
+        padding: EdgeInsets.fromLTRB(10, 8, 10, meta == null ? 2 : 8),
         child: Row(children: [
           CircleAvatar(
               radius: 22,
@@ -553,9 +636,13 @@ class _FileRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 2),
-                  Text(formatSize(item.size),
-                      style: TextStyle(
-                          fontSize: 13, color: TgColors.of(context).meta)),
+                  Row(children: [
+                    Expanded(
+                      child: Text(formatSize(item.size),
+                          style: TextStyle(fontSize: 13, color: color)),
+                    ),
+                    ?meta,
+                  ]),
                 ]),
           ),
         ]),
@@ -584,13 +671,20 @@ class _Check extends StatelessWidget {
 }
 
 class _SoundRow extends StatelessWidget {
-  const _SoundRow({required this.item, required this.onOpen});
+  const _SoundRow(
+      {required this.item,
+      required this.onOpen,
+      required this.color,
+      this.meta});
   final Item item;
   final VoidCallback onOpen;
+  final Color color;
+  final Widget? meta;
 
   @override
   Widget build(BuildContext context) {
     final audio = AudioController.instance;
+    final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: audio,
       builder: (context, _) {
@@ -598,44 +692,176 @@ class _SoundRow extends StatelessWidget {
         final total = current && audio.duration > Duration.zero
             ? audio.duration
             : item.duration;
-        final max = (total?.inMilliseconds ?? 0).toDouble();
-        return ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-          leading: IconButton.filled(
-            tooltip: current && audio.playing ? 'Tạm dừng' : 'Phát',
-            onPressed: onOpen,
-            style: IconButton.styleFrom(
-                foregroundColor: item.sender == null &&
-                        Theme.of(context).brightness == Brightness.dark
-                    ? TgColors.of(context).bubble
-                    : Colors.white),
-            icon: current && audio.loading
-                ? const SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : Icon(
-                    current && audio.playing ? AppIcons.pauseFill : AppIcons.playFill),
-          ),
-          title: current && max > 0
-              ? Slider(
-                  max: max,
-                  value: audio.position.inMilliseconds
-                      .toDouble()
-                      .clamp(0, max),
-                  onChanged: (v) =>
-                      audio.seek(Duration(milliseconds: v.round())),
-                )
-              : Text(item.kind == ItemKind.voice ? 'Ghi âm' : item.name,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text([
-            if (current) formatDuration(audio.position),
-            if (total != null) formatDuration(total),
-            if (!current) formatSize(item.size),
-          ].join(' · ')),
+        final length = (total ?? Duration.zero).inMilliseconds;
+        final voice = item.kind == ItemKind.voice;
+        final progress = !current || length == 0
+            ? .0
+            : (audio.position.inMilliseconds / length).clamp(0, 1).toDouble();
+        void seek(double to) =>
+            audio.seek(Duration(milliseconds: (length * to).round()));
+        return Padding(
+          padding: EdgeInsets.fromLTRB(10, 8, 10, meta == null ? 2 : 8),
+          child: Row(children: [
+            SizedBox.square(
+              dimension: 46,
+              child: IconButton.filled(
+                tooltip: current && audio.playing ? 'Tạm dừng' : 'Phát',
+                onPressed: onOpen,
+                style: IconButton.styleFrom(
+                    foregroundColor: item.sender == null &&
+                            Theme.of(context).brightness == Brightness.dark
+                        ? TgColors.of(context).bubble
+                        : Colors.white),
+                icon: current && audio.loading
+                    ? const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(current && audio.playing
+                        ? AppIcons.pauseFill
+                        : AppIcons.playFill),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!voice)
+                    Text(item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                  if (voice || current && length > 0)
+                    Waveform(
+                        wave: item.waveform,
+                        progress: progress,
+                        color: voice ? scheme.primary : color,
+                        label: voice ? 'Tin thoại' : item.name,
+                        height: voice ? 24 : 14,
+                        flat: !voice,
+                        onSeek: current && length > 0 ? seek : null)
+                  else
+                    const SizedBox(height: 2),
+                  const SizedBox(height: 2),
+                  Row(children: [
+                    Expanded(
+                      child: Text(
+                          [
+                            if (current) formatDuration(audio.position),
+                            if (total != null) formatDuration(total),
+                            if (!current && (!voice || total == null))
+                              formatSize(item.size),
+                          ].join(voice ? ' / ' : ' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, color: color)),
+                    ),
+                    ?meta,
+                  ]),
+                ],
+              ),
+            ),
+          ]),
         );
       },
     );
   }
+}
+
+/// Các cột âm thanh của tin thoại; chạm hoặc kéo để tua khi đang phát. Tin cũ
+/// không có dạng sóng thì là hàng chấm đều.
+class Waveform extends StatelessWidget {
+  const Waveform(
+      {super.key,
+      required this.wave,
+      required this.progress,
+      required this.color,
+      required this.label,
+      this.height = 24,
+      this.flat = false,
+      this.onSeek});
+  final String? wave;
+  final double progress, height;
+  final Color color;
+  final String label;
+
+  /// Một đường liền thay cho các cột, dùng cho nhạc.
+  final bool flat;
+  final void Function(double)? onSeek;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, box) {
+          final seek = onSeek;
+          void to(Offset at) =>
+              seek!((at.dx / box.maxWidth).clamp(0, 1).toDouble());
+          void step(double by) => seek!((progress + by).clamp(0, 1).toDouble());
+          return Semantics(
+            label: label,
+            slider: seek != null,
+            value: '${(progress * 100).round()}%',
+            increasedValue: seek == null ? null : 'tới thêm 10%',
+            decreasedValue: seek == null ? null : 'lùi lại 10%',
+            onIncrease: seek == null ? null : () => step(.1),
+            onDecrease: seek == null ? null : () => step(-.1),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: seek == null ? null : (d) => to(d.localPosition),
+              onHorizontalDragUpdate:
+                  seek == null ? null : (d) => to(d.localPosition),
+              child: CustomPaint(
+                  size: Size(box.maxWidth, height),
+                  painter: _WavePainter(wave, progress, color, flat)),
+            ),
+          );
+        },
+      );
+}
+
+class _WavePainter extends CustomPainter {
+  _WavePainter(this.wave, this.progress, this.color, this.flat);
+  final String? wave;
+  final double progress;
+  final Color color;
+  final bool flat;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final done = Paint()..color = color;
+    final left = Paint()..color = color.withValues(alpha: .4);
+    final played = size.width * progress;
+    if (flat) {
+      final y = size.height / 2 - 1.5;
+      RRect line(double to) => RRect.fromLTRBR(
+          0, y, to, y + 3, const Radius.circular(1.5));
+      canvas
+        ..drawRRect(line(size.width), left)
+        ..drawRRect(line(played), done)
+        ..drawCircle(Offset(played, size.height / 2), 5, done);
+      return;
+    }
+    final levels = decodeWaveform(wave);
+    const thick = 2.0, pitch = 3.5;
+    final count = max(1, (size.width + pitch - thick) ~/ pitch);
+    for (var i = 0; i < count; i++) {
+      final level =
+          levels.isEmpty ? .0 : levels[i * levels.length ~/ count];
+      final tall = thick + (size.height - thick) * level;
+      final x = i * pitch;
+      canvas.drawRRect(
+          RRect.fromLTRBR(x, size.height - tall, x + thick, size.height,
+              const Radius.circular(1)),
+          x + thick / 2 <= played && progress > 0 ? done : left);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) =>
+      old.wave != wave ||
+      old.progress != progress ||
+      old.color != color ||
+      old.flat != flat;
 }
 
 /// Thanh nhỏ khi đang phát, hiện ở mọi kênh.
@@ -717,7 +943,7 @@ class UploadBubble extends StatelessWidget {
                 children: [
                   DefaultTextStyle.merge(
                     style:
-                        TextStyle(fontSize: isMobile ? 16 : 14.5, height: 1.3),
+                        TextStyle(fontSize: tg.message, height: 1.3),
                     child: FormattedText(task.text,
                         trailing: failed
                             ? null
@@ -749,18 +975,37 @@ class UploadBubble extends StatelessWidget {
         // Chỉ bong bóng này dựng lại theo tiến độ.
         child: ValueListenableBuilder(
           valueListenable: task.sent,
-          builder: (context, sent, _) => ListTile(
-            leading: failed
-                ? Icon(AppIcons.warningCircle, color: scheme.error)
-                : CircularProgressIndicator(
-                    value: sent == 0 || task.progress == 1
-                        ? null
-                        : task.progress),
-            title:
-                Text(source.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: Text(state ??
-                '${formatSize(sent)} / ${formatSize(source.size)}'),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: buttons),
+          builder: (context, sent, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ListTile(
+                leading: failed
+                    ? Icon(AppIcons.warningCircle, color: scheme.error)
+                    : CircularProgressIndicator(
+                        value: sent == 0 || task.progress == 1
+                            ? null
+                            : task.progress),
+                title: Text(source.name,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                    state ?? '${formatSize(sent)} / ${formatSize(source.size)}',
+                    style: TextStyle(
+                        color: failed
+                            ? readable(
+                                scheme.error, [TgColors.of(context).bubble])
+                            : TgColors.of(context).meta)),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: buttons),
+              ),
+              // Chú thích còn đây để lấy lại được khi tệp không gửi được.
+              if (task.text.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(11, 0, 9, 7),
+                  child: DefaultTextStyle.merge(
+                      style: TextStyle(fontSize: tg.message, height: 1.3),
+                      child: FormattedText(task.text)),
+                ),
+            ],
           ),
         ),
       ),
