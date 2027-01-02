@@ -10,7 +10,7 @@ class Session extends ChangeNotifier {
   Session({
     required this.auth,
     required this.fetchEmail,
-    this.owner = AppConfig.ownerEmail,
+    this.owner = AppConfig.owner,
     this.wasVerified,
     this.onVerified,
   });
@@ -20,6 +20,12 @@ class Session extends ChangeNotifier {
   /// Hỏi Google email của token hiện tại (không tin dữ liệu lưu trên máy).
   final Future<String> Function() fetchEmail;
   final String owner;
+
+  /// Cách gọi chủ tài khoản trên màn hình; chỉ có mã băm thì không nêu địa chỉ.
+  String get ownerLabel => owner.contains('@') ? owner : 'chủ';
+
+  /// Email Google vừa xác nhận là chủ.
+  String? email;
 
   /// Phiên đã lưu từng được Google xác nhận trên máy này: vào app ngay (cả khi
   /// mất mạng) rồi hỏi lại Google sau.
@@ -91,10 +97,16 @@ class Session extends ChangeNotifier {
       await auth.signOut(revoke: true);
       status = SessionStatus.signedOut;
       throw SignInFailed(
-          '$email không phải tài khoản chủ. Chỉ $owner được dùng app này.');
+          '$email không phải tài khoản chủ. Chỉ tài khoản $ownerLabel được dùng app này.');
     }
+    final known = this.email == email;
+    this.email = email;
     onVerified?.call(true);
-    if (status != SessionStatus.signedIn) _set(SessionStatus.signedIn);
+    if (status != SessionStatus.signedIn) {
+      _set(SessionStatus.signedIn);
+    } else if (!known) {
+      notifyListeners();
+    }
   }
 
   /// Gọi khi một thao tác gặp [SignInRequired] giữa chừng.

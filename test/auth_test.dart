@@ -56,7 +56,33 @@ void main() {
     expect(isOwner('', owner: ''), isFalse);
   });
 
+  test('nhận đúng chủ khi chỉ có mã băm của email', () {
+    final hash = emailHash('ando@gmail.com');
+    expect(hash, hasLength(64));
+    expect(isOwner('An.Do+a@gmail.com', owner: hash), isTrue);
+    expect(isOwner('khac@gmail.com', owner: hash), isFalse);
+    expect(isOwner('', owner: hash), isFalse);
+    expect(isOwner(hash, owner: hash), isFalse);
+  });
+
   group('phiên', () {
+    test('chỉ có mã băm: nhớ email Google báo về, không nêu địa chỉ khi từ chối', () async {
+      var email = 'chu@gmail.com';
+      final auth = FakeAuth()..saved = true;
+      final session = Session(auth: auth, fetchEmail: () async => email,
+          owner: emailHash('chu@gmail.com'), wasVerified: () => true);
+      var told = 0;
+      session.addListener(() => told++);
+      await session.start();
+      expect((session.status, session.email), (SessionStatus.signedIn, 'chu@gmail.com'));
+      expect(told, greaterThan(2), reason: 'màn hình phải vẽ lại để hiện email');
+      email = 'la@gmail.com';
+      await session.signIn();
+      expect(session.status, SessionStatus.signedOut);
+      expect(session.error, contains('Chỉ tài khoản chủ được dùng'));
+      expect(session.error, isNot(contains(session.owner)));
+    });
+
     test('tài khoản khác bị từ chối và bị hủy quyền', () async {
       final auth = FakeAuth();
       final session = Session(

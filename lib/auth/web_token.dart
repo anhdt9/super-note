@@ -43,7 +43,7 @@ class WebToken {
         'redirect_uri': redirect,
         'response_type': 'token',
         'scope': scope,
-        'login_hint': email,
+        if (email.isNotEmpty) 'login_hint': email,
         'prompt': 'none',
         'state': state,
       });

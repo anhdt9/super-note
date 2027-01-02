@@ -18,7 +18,7 @@ class SignInPage extends StatelessWidget {
       const SizedBox(height: 16),
       Text('Super Note', style: Theme.of(context).textTheme.headlineMedium),
       const SizedBox(height: 8),
-      Text('Chỉ tài khoản ${session.owner} dùng được app này.',
+      Text('Chỉ tài khoản ${session.ownerLabel} dùng được app này.',
           textAlign: TextAlign.center),
       const SizedBox(height: 24),
       if (session.error != null) ...[

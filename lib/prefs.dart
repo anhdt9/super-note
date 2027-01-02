@@ -58,6 +58,10 @@ class Prefs extends ChangeNotifier {
   String get verified => _data.getString('verified') ?? '';
   set verified(String value) => _data.setString('verified', value);
 
+  /// Email chủ mà Google đã xác nhận trên máy này, để hiện và gợi ý đăng nhập.
+  String get account => _data.getString('account') ?? '';
+  set account(String value) => _data.setString('account', value);
+
   /// Tin Telegram mà bot không lấy được.
   List<String> get telegramSkipped =>
       _data.getStringList('telegramSkipped') ?? const [];
@@ -90,6 +94,7 @@ class Prefs extends ChangeNotifier {
           key == 'telegramSkipped' ||
           key == 'outbox' ||
           key == 'verified' ||
+          key == 'account' ||
           key.startsWith('place.') ||
           key.startsWith('draft.')) {
         await _data.remove(key);

@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
 
 import '../config.dart';
+import '../prefs.dart';
 import 'google_auth.dart';
 import 'web_token.dart';
 
@@ -78,6 +79,12 @@ class _WebAuth implements GoogleAuth {
     }
   }
 
+  /// Email để Google khỏi hỏi chọn tài khoản: chỉ biết sau lần đăng nhập đầu,
+  /// vì bản web không mang sẵn địa chỉ.
+  static String get _hint => AppConfig.ownerEmail.isEmpty
+      ? Prefs.instance.account
+      : AppConfig.ownerEmail;
+
   static bool get _canRedirect =>
       web.window.location.protocol == 'https:' && web.window.navigator.onLine;
 
@@ -92,7 +99,7 @@ class _WebAuth implements GoogleAuth {
     web.window.location.replace(WebToken.silentUri(
       clientId: AppConfig.clientId,
       scope: AppConfig.driveScope,
-      email: AppConfig.ownerEmail,
+      email: _hint,
       redirect: Uri.parse(web.document.baseURI)
           .replace(query: null)
           .removeFragment()
@@ -117,7 +124,7 @@ class _WebAuth implements GoogleAuth {
         .initTokenClient(TokenClientConfig(
           client_id: AppConfig.clientId,
           scope: const [AppConfig.driveScope],
-          login_hint: AppConfig.ownerEmail,
+          login_hint: _hint.isEmpty ? null : _hint,
           prompt: prompt,
           callback: (TokenResponse response) {
             if (done.isCompleted) return;

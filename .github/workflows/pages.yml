@@ -31,15 +31,16 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      # Chỉ đưa vào những giá trị bản web cần; không bao giờ có Client secret.
+      # Chỉ đưa vào những giá trị bản web cần; không bao giờ có Client secret hay
+      # email chủ (trang và nhật ký này ai cũng xem được), chỉ có mã băm của nó.
       - name: Build web
         env:
-          OWNER_EMAIL: ${{ vars.OWNER_EMAIL }}
+          OWNER_HASH: ${{ vars.OWNER_HASH }}
           CLIENT_ID_WEB: ${{ vars.CLIENT_ID_WEB }}
         run: >
           flutter build web --release
           --base-href "/${{ github.event.repository.name }}/"
-          --dart-define=OWNER_EMAIL="$OWNER_EMAIL"
+          --dart-define=OWNER_HASH="$OWNER_HASH"
           --dart-define=CLIENT_ID_WEB="$CLIENT_ID_WEB"
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -25,7 +25,8 @@ phạm vi vì app chỉ có một tài khoản.
 
 - App có phiên Google riêng. Thêm, xóa hay đổi tài khoản Google trên máy không ảnh hưởng.
 - Sau mỗi lần đăng nhập và mỗi lần mở app, app hỏi Google email của phiên đang dùng. Khác
-  `OWNER_EMAIL` thì phiên bị xóa ngay và app không mở.
+  `OWNER_EMAIL` thì phiên bị xóa ngay và app không mở. Bản web công khai chỉ mang `OWNER_HASH`,
+  mã SHA-256 của email đó, nên trang không ghi địa chỉ ra.
 - Dữ liệu nằm trong Drive của tài khoản chủ và không chia sẻ cho ai, nên chính Google chặn
   các tài khoản khác, kể cả khi có người sửa app.
 - App xin quyền `drive.file`: chỉ thấy file do nó tạo, không đọc được phần còn lại của Drive.

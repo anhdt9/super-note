@@ -1,6 +1,3 @@
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -89,17 +86,18 @@ class _GateState extends State<Gate> {
     final drive =
         DriveStore(AuthorizedClient(auth), accessToken: auth.accessToken);
     // Mỗi tài khoản một bản sao riêng trên máy.
-    final account = sha256
-        .convert(utf8.encode(AppConfig.ownerEmail.toLowerCase()))
-        .toString()
-        .substring(0, 16);
+    final account = AppConfig.ownerId;
     final store = _store = CachedStore(drive, DeviceSnapshot(account));
-    final session = Session(
+    late final Session session;
+    session = Session(
         auth: auth,
         fetchEmail: drive.email,
         wasVerified: () => Prefs.instance.verified == account,
-        onVerified: (ok) => Prefs.instance.verified = ok ? account : '')
-      ..start();
+        onVerified: (ok) {
+          Prefs.instance.verified = ok ? account : '';
+          if (ok) Prefs.instance.account = session.email!;
+        });
+    session.start();
     _session = session;
     if (!kIsWeb &&
         const {TargetPlatform.windows, TargetPlatform.macOS}
@@ -164,7 +162,10 @@ class _GateState extends State<Gate> {
               key: const ValueKey('home'),
               store: _store,
               sync: _sync,
-              account: AppConfig.ownerEmail,
+              account: session.email ??
+                  (AppConfig.ownerEmail.isEmpty
+                      ? Prefs.instance.account
+                      : AppConfig.ownerEmail),
               onExpired: session.markExpired,
               onSignOut: () => _signOut(session),
             ),
